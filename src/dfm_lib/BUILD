@@ -25,10 +25,10 @@ rust_library(
         "//src/common",
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
-        "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:rust_kvs",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:thiserror",
+        "@score_fault_lib_crates//:tracing",
     ],
 )
 
@@ -40,12 +40,12 @@ rust_test(
         "//src/common",
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
-        "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:mockall",
         "@score_fault_lib_crates//:rust_kvs",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:serial_test",
         "@score_fault_lib_crates//:thiserror",
+        "@score_fault_lib_crates//:tracing",
     ],
 )
 
@@ -56,9 +56,9 @@ rust_binary(
     deps = [
         ":dfm_lib",
         "//src/common",
-        "@score_fault_lib_crates//:tracing-subscriber",
-        "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:tempfile",
+        "@score_fault_lib_crates//:tracing",
+        "@score_fault_lib_crates//:tracing-subscriber",
     ],
 )
 

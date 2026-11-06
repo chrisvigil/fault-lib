@@ -67,6 +67,7 @@ impl Iceoryx2ReporterTransport {
             .map_err(|_| SinkError::TransportDown)?;
         let publisher = service
             .publisher_builder()
+            .unable_to_deliver_strategy(UnableToDeliverStrategy::DiscardSample)
             .create()
             .map_err(|_| SinkError::TransportDown)?;
         let catalog_name = ServiceName::new(catalog).map_err(|_| SinkError::InvalidServiceName)?;
@@ -77,6 +78,7 @@ impl Iceoryx2ReporterTransport {
             .map_err(|_| SinkError::TransportDown)?;
         let catalogs = service
             .client_builder()
+            .unable_to_deliver_strategy(UnableToDeliverStrategy::DiscardSample)
             .create()
             .map_err(|_| SinkError::TransportDown)?;
         let notifications = ServiceName::new(notification)
@@ -115,12 +117,12 @@ impl ReporterTransport for Iceoryx2ReporterTransport {
         request: CatalogVerificationRequest,
         timeout: Duration,
     ) -> Result<bool, SinkError> {
+        let start = Instant::now();
         let request_id = request.request_id;
         let pending = self
             .catalogs
             .send_copy(request)
             .map_err(|_| SinkError::TransportDown)?;
-        let start = Instant::now();
         while start.elapsed() < timeout {
             if let Some(response) = pending.receive().map_err(|_| SinkError::TransportDown)? {
                 let response = response.payload();
@@ -143,5 +145,142 @@ impl ReporterTransport for Iceoryx2ReporterTransport {
             .receive()
             .map(|sample| sample.map(|sample| sample.payload().clone()))
             .map_err(|_| SinkError::TransportDown)
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use alloc::sync::Arc;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    #[test]
+    #[serial_test::serial(ipc)]
+    fn event_saturation_does_not_block_worker_sends() {
+        let prefix = crate::test_utils::unique_ipc_service_name("event_saturation");
+        let event_name = format!("{prefix}/event");
+        let subscriber_name = event_name.clone();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (resume_tx, resume_rx) = mpsc::channel::<()>();
+        let subscriber = std::thread::spawn(move || {
+            let node = NodeBuilder::new().create::<ServiceType>().unwrap();
+            let name = ServiceName::new(&subscriber_name).unwrap();
+            let service = node
+                .service_builder(&name)
+                .publish_subscribe::<DiagnosticEvent>()
+                .enable_safe_overflow(false)
+                .subscriber_max_buffer_size(1)
+                .open_or_create()
+                .unwrap();
+            let subscriber = service
+                .subscriber_builder()
+                .buffer_size(1)
+                .create()
+                .unwrap();
+            ready_tx.send(()).unwrap();
+            let _ = resume_rx.recv_timeout(Duration::from_millis(800));
+            // Drain until the sending test has released its endpoint.
+            while resume_rx.try_recv() != Err(mpsc::TryRecvError::Disconnected) {
+                while subscriber.receive().unwrap().is_some() {}
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut endpoint = Iceoryx2ReporterTransport::with_service_names(
+            &event_name,
+            &format!("{prefix}/catalog"),
+            &format!("{prefix}/notification"),
+        )
+        .unwrap();
+        let event = DiagnosticEvent::EnablingConditionRegister(
+            common::types::to_static_short_string("condition").unwrap(),
+        );
+        endpoint.publish_event(&event).unwrap();
+        let start = Instant::now();
+        endpoint.publish_event(&event).unwrap();
+        let elapsed = start.elapsed();
+        drop(endpoint);
+        drop(resume_tx);
+        subscriber.join().unwrap();
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "event send blocked: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial(ipc)]
+    fn catalog_saturation_respects_timeout_and_recovers_after_server_resumes() {
+        let prefix = crate::test_utils::unique_ipc_service_name("catalog_saturation");
+        let catalog = format!("{prefix}/catalog");
+        let server_name = catalog.clone();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let (drained_tx, drained_rx) = mpsc::sync_channel(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            let node = NodeBuilder::new().create::<ServiceType>().unwrap();
+            let name = ServiceName::new(&server_name).unwrap();
+            let service = node
+                .service_builder(&name)
+                .request_response::<CatalogVerificationRequest, CatalogVerificationResponse>()
+                .enable_safe_overflow_for_requests(false)
+                .max_active_requests_per_client(1)
+                .open_or_create()
+                .unwrap();
+            let server = service.server_builder().create().unwrap();
+            ready_tx.send(()).unwrap();
+            // A watchdog drains even the broken blocking implementation, so RED
+            // fails with an assertion rather than hanging the test executable.
+            let _ = resume_rx.recv_timeout(Duration::from_millis(800));
+            let mut resumed = false;
+            while !server_stop.load(Ordering::Acquire) {
+                while let Some(request) = server.receive().unwrap() {
+                    let _ = request.send_copy(CatalogVerificationResponse {
+                        request_id: request.payload().request_id,
+                        matches: true,
+                    });
+                }
+                if !resumed {
+                    drained_tx.send(()).unwrap();
+                    resumed = true;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut endpoint = Iceoryx2ReporterTransport::with_service_names(
+            &format!("{prefix}/event"),
+            &catalog,
+            &format!("{prefix}/notification"),
+        )
+        .unwrap();
+        let request = |request_id| CatalogVerificationRequest {
+            request_id,
+            catalog_id: common::types::to_static_long_string("known").unwrap(),
+            hash: common::types::Sha256Vec::default(),
+        };
+        assert_eq!(
+            endpoint.verify_catalog(request(1), Duration::from_millis(50)),
+            Err(SinkError::Timeout)
+        );
+        let start = Instant::now();
+        let saturated = endpoint.verify_catalog(request(2), Duration::from_millis(50));
+        let elapsed = start.elapsed();
+        let _ = resume_tx.send(());
+        drained_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let recovered = endpoint.verify_catalog(request(3), Duration::from_secs(2));
+        drop(endpoint);
+        stop.store(true, Ordering::Release);
+        server.join().unwrap();
+        assert_eq!(saturated, Err(SinkError::Timeout));
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "catalog send exceeded timeout: {elapsed:?}"
+        );
+        assert_eq!(recovered, Ok(true));
     }
 }

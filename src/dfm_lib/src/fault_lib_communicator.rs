@@ -205,6 +205,7 @@ impl Iceoryx2Transport {
             .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
         let ec_notification_publisher = ec_notification_service
             .publisher_builder()
+            .unable_to_deliver_strategy(iceoryx2::prelude::UnableToDeliverStrategy::DiscardSample)
             .create()
             .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
 
@@ -571,6 +572,47 @@ mod tests {
     }
 
     // ---------- Startup / Shutdown ----------
+
+    #[test]
+    #[serial(ipc)]
+    fn saturated_condition_subscriber_does_not_block_dfm() {
+        let names = unique_service_names("saturated_condition");
+        let node = NodeBuilder::new().create::<ServiceType>().unwrap();
+        let name = ServiceName::new(&names.ec_notification).unwrap();
+        let service = node
+            .service_builder(&name)
+            .publish_subscribe::<EnablingConditionNotification>()
+            .enable_safe_overflow(false)
+            .subscriber_max_buffer_size(1)
+            .open_or_create()
+            .unwrap();
+        let subscriber = service
+            .subscriber_builder()
+            .buffer_size(1)
+            .create()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let transport = Iceoryx2Transport::with_test_services(&names);
+            let notification = EnablingConditionNotification {
+                id: to_static_short_string("condition").unwrap(),
+                status: common::enabling_condition::EnablingConditionStatus::Active,
+            };
+            transport
+                .publish_ec_notification(notification.clone())
+                .unwrap();
+            transport.publish_ec_notification(notification).unwrap();
+            tx.send(()).unwrap();
+        });
+        let completed = rx.recv_timeout(Duration::from_millis(300));
+        // Release a blocked old implementation before asserting, so RED cannot hang.
+        while subscriber.receive().unwrap().is_some() {}
+        worker.join().unwrap();
+        assert!(
+            completed.is_ok(),
+            "condition broadcasting blocked on a full subscriber"
+        );
+    }
 
     #[test]
     #[serial(ipc)]

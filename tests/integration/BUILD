@@ -21,6 +21,9 @@ rust_test(
     name = "native_reporter_transport_tests",
     srcs = ["tests/native_reporter_transport.rs"],
     edition = "2024",
+    # Default native services are shared with other test executables. serial(ipc)
+    # only coordinates threads within this binary, not concurrent Bazel targets.
+    tags = ["exclusive"],
     deps = [
         "//src/common",
         "//src/dfm_lib",
@@ -38,10 +41,10 @@ rust_test(
         "//src/common",
         "//src/dfm_lib",
         "//src/fault_lib",
-        "@score_fault_lib_crates//:tracing",
-        "@score_fault_lib_crates//:tracing-subscriber",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:serial_test",
         "@score_fault_lib_crates//:tempfile",
+        "@score_fault_lib_crates//:tracing",
+        "@score_fault_lib_crates//:tracing-subscriber",
     ],
 )

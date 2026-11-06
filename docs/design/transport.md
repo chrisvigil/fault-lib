@@ -79,6 +79,10 @@ disables external queries rather than stopping fault reception.
   exponential backoff (100 ms base, 5 s cap).
 - Retries can reorder events; no global/per-fault ordering or duplicate
   suppression is newly promised. Adapter send success is not storage success.
+- Native event/notification publishers and catalog clients explicitly discard
+  rather than block on full backend buffers, even when safe overflow is disabled
+  by deployment configuration. A discarded catalog attempt expires; event sends
+  still do not acknowledge delivery to any particular receiver.
 - Registration and condition updates remain best-effort. Registration failure
   is logged; updates change local state and notify local monitors before send.
   Equal local statuses are suppressed even after a failed send.

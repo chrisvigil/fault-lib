@@ -24,11 +24,11 @@ rust_library(
     deps = [
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
-        "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:sha2",
         "@score_fault_lib_crates//:thiserror",
+        "@score_fault_lib_crates//:tracing",
     ],
 )
 
@@ -39,11 +39,11 @@ rust_test(
     deps = [
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
-        "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:mockall",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:sha2",
         "@score_fault_lib_crates//:thiserror",
+        "@score_fault_lib_crates//:tracing",
     ],
 )
