@@ -435,6 +435,20 @@ mod tests {
     }
 
     #[test]
+    fn enqueue_acceptance_does_not_wait_for_transport_delivery() {
+        let (client, rx) = new_for_publish_test();
+        let desc = stub_descriptor(
+            FaultId::Numeric(42),
+            ShortString::try_from("Test".as_bytes()).unwrap(),
+            None,
+            None,
+        );
+        // There is no worker or transport. Acceptance is solely local queueing.
+        assert!(client.publish("test/path", stub_record(desc)).is_ok());
+        assert!(matches!(rx.try_recv(), Ok(WorkerMsg::Event { .. })));
+    }
+
+    #[test]
     fn test_publish_sends_event_message() {
         let (client, rx) = new_for_publish_test();
         let fault_id = FaultId::Numeric(42);

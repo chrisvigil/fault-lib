@@ -434,6 +434,31 @@ mod tests {
     }
 
     #[test]
+    fn failed_remote_update_preserves_local_state_and_suppresses_duplicate() {
+        let manager = Arc::new(EnablingConditionManager::new());
+        let mut sink = crate::sink::MockFaultSinkApi::new();
+        // Registration failure is best-effort. Only the first status change sends.
+        sink.expect_send_event()
+            .times(2)
+            .returning(|_| Err(SinkError::QueueFull));
+        let sink: Arc<dyn crate::FaultSinkApi> = Arc::new(sink);
+        manager.set_sink(Arc::downgrade(&sink));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let _monitor = manager
+            .register_monitor(vec!["engine.running".into()], Arc::new(move |_: &str, _| {
+                observed.fetch_add(1, Ordering::SeqCst);
+            }))
+            .unwrap();
+        let condition = manager.register_condition("engine.running").unwrap();
+        assert_eq!(condition.report_status(EnablingConditionStatus::Active), Err(SinkError::QueueFull));
+        assert_eq!(manager.get_status("engine.running"), Some(EnablingConditionStatus::Active));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(condition.report_status(EnablingConditionStatus::Active).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn register_condition_succeeds() {
         let manager = make_manager();
         let ec = manager.register_condition("vehicle.speed.valid");
