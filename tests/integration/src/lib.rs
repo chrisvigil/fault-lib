@@ -56,3 +56,5 @@ mod test_multi_catalog;
 mod test_persistent_storage;
 #[cfg(test)]
 mod test_report_and_query;
+#[cfg(test)]
+mod test_reporter_transport;

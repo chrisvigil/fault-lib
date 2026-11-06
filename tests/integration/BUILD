@@ -18,6 +18,19 @@ filegroup(
 # E2E integration tests exercising the full fault-lib → DFM pipeline
 # without iceoryx2 IPC (in-process wiring only).
 rust_test(
+    name = "native_reporter_transport_tests",
+    srcs = ["tests/native_reporter_transport.rs"],
+    edition = "2024",
+    deps = [
+        "//src/common",
+        "//src/dfm_lib",
+        "//src/fault_lib",
+        "@score_fault_lib_crates//:serial_test",
+        "@score_fault_lib_crates//:tempfile",
+    ],
+)
+
+rust_test(
     name = "tests",
     srcs = [":integration_srcs"],
     edition = "2024",
