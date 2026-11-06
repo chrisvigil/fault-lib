@@ -11,29 +11,24 @@
  */
 
 use alloc::sync::Weak;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use std::{
     sync::{mpsc, mpsc::TrySendError},
     thread::{self, JoinHandle},
-    time::Instant,
 };
 
 use common::{
     fault::FaultRecord,
-    ipc_service_name::DIAGNOSTIC_FAULT_MANAGER_HASH_CHECK_RESPONSE_SERVICE_NAME,
-    ipc_service_type::ServiceType,
+    reporter_protocol::CatalogVerificationRequest,
     sink_error::SinkError,
-    types::{DiagnosticEvent, LONG_STRING_CAPACITY, Sha256Vec},
-};
-use iceoryx2::{
-    port::subscriber::Subscriber,
-    prelude::{NodeBuilder, ServiceName},
+    types::{DiagnosticEvent, LONG_STRING_CAPACITY},
 };
 use tracing::{debug, error, warn};
 
 use crate::{
     FaultApi, enabling_condition::EnablingConditionManager, ipc_worker::IpcWorker,
-    sink::FaultSinkApi, utils::to_static_long_string,
+    sink::FaultSinkApi, transport::ReporterTransport, utils::to_static_long_string,
 };
 
 /// Initialization errors for the IPC sink and worker.
@@ -84,11 +79,17 @@ pub(crate) enum WorkerMsg {
     /// Sent by the `FaultManagerSink` when the fault monitor reports an event.
     Event { event: Box<DiagnosticEvent> },
 
+    VerifyCatalog {
+        request: CatalogVerificationRequest,
+        response: mpsc::SyncSender<Result<bool, SinkError>>,
+    },
+
     /// Terminate the `FaultManagerSink` working thread
     Exit,
 }
 
 const TIMEOUT: Duration = Duration::from_millis(500);
+static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Maximum number of pending messages in the channel.
 /// Provides backpressure when the IPC worker is slow to process.
@@ -97,30 +98,12 @@ const CHANNEL_CAPACITY: usize = 1024;
 pub struct FaultManagerSink {
     sink_sender: mpsc::SyncSender<WorkerMsg>,
     sink_thread: Option<JoinHandle<()>>,
-    hash_check_response_subscriber: Option<Subscriber<ServiceType, bool, ()>>,
 }
 
 impl FaultManagerSink {
-    /// Create a new `FaultManagerSink` with IPC worker thread and hash check subscriber.
-    ///
-    /// # Errors
-    ///
-    /// Returns `SinkInitError` if thread spawn or iceoryx2 IPC service creation fails.
-    #[allow(dead_code)]
-    pub(crate) fn new() -> Result<Self, SinkInitError> {
-        Self::with_ec_manager(Weak::<EnablingConditionManager>::new())
-    }
-
-    /// Create a new `FaultManagerSink` with a reference to the enabling condition manager.
-    ///
-    /// The EC manager is passed to the IPC worker so it can receive
-    /// enabling condition notifications from the DFM.
-    ///
-    /// # Errors
-    ///
-    /// Returns `SinkInitError` if thread spawn or iceoryx2 IPC service creation fails.
-    pub(crate) fn with_ec_manager(
+    pub(crate) fn with_transport<T: ReporterTransport>(
         ec_manager: Weak<EnablingConditionManager>,
+        factory: impl FnOnce() -> Result<T, SinkError> + Send + 'static,
     ) -> Result<Self, SinkInitError> {
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
 
@@ -129,13 +112,15 @@ impl FaultManagerSink {
 
         let handle = thread::Builder::new()
             .name("fault_client_worker".into())
-            .spawn(move || match IpcWorker::new(rx, ec_manager) {
-                Ok(mut ipc_worker) => {
-                    let _ = init_tx.send(Ok(()));
-                    ipc_worker.run();
+            .spawn(move || match factory() {
+                Ok(transport) => {
+                    let mut worker = IpcWorker::with_transport(rx, transport, ec_manager);
+                    if init_tx.send(Ok(())).is_ok() {
+                        worker.run();
+                    }
                 }
                 Err(e) => {
-                    let _ = init_tx.send(Err(e));
+                    let _ = init_tx.send(Err(SinkInitError::WorkerInit(e.to_string())));
                 }
             })
             .map_err(|e| SinkInitError::ThreadSpawn(e.to_string()))?;
@@ -154,26 +139,9 @@ impl FaultManagerSink {
         // panics before calling unpark. 5 seconds is generous for thread init.
         thread::park_timeout(Duration::from_secs(5));
 
-        let node = NodeBuilder::new()
-            .create::<ServiceType>()
-            .map_err(|e| SinkInitError::IpcService(format!("hash check node: {e}")))?;
-        let hash_check_response_service_name =
-            ServiceName::new(DIAGNOSTIC_FAULT_MANAGER_HASH_CHECK_RESPONSE_SERVICE_NAME)
-                .map_err(|e| SinkInitError::IpcService(format!("hash check service name: {e}")))?;
-        let hash_check_response_service = node
-            .service_builder(&hash_check_response_service_name)
-            .publish_subscribe::<bool>()
-            .open_or_create()
-            .map_err(|e| SinkInitError::IpcService(format!("hash check service: {e}")))?;
-        let hash_check_response_subscriber = hash_check_response_service
-            .subscriber_builder()
-            .create()
-            .map_err(|e| SinkInitError::IpcService(format!("hash check subscriber: {e}")))?;
-
         Ok(Self {
             sink_sender: tx,
             sink_thread: Some(handle),
-            hash_check_response_subscriber: Some(hash_check_response_subscriber),
         })
     }
 
@@ -193,9 +161,14 @@ impl FaultManagerSink {
                 "catalog hash too long for IPC",
             ))
         })?;
-        let event = common::types::DiagnosticEvent::Hash((catalog_id, hash_vec));
-        match self.sink_sender.try_send(WorkerMsg::Event {
-            event: Box::new(event),
+        let (response, rx) = mpsc::sync_channel(1);
+        match self.sink_sender.try_send(WorkerMsg::VerifyCatalog {
+            request: CatalogVerificationRequest {
+                request_id: NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed),
+                catalog_id,
+                hash: hash_vec,
+            },
+            response,
         }) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => return Err(SinkError::QueueFull),
@@ -206,32 +179,10 @@ impl FaultManagerSink {
                 .into());
             }
         }
-        self.listen_hash_check_response()
-    }
-
-    /// Listen for hash check response from DFM.
-    ///
-    /// Uses polling with 50ms interval. A future improvement would be
-    /// to use iceoryx2 `WaitSet` for true event-driven notification.
-    fn listen_hash_check_response(&self) -> Result<bool, SinkError> {
-        let start = Instant::now();
-        let poll_interval = Duration::from_millis(50);
-
-        let subscriber = self
-            .hash_check_response_subscriber
-            .as_ref()
-            .ok_or(SinkError::Other(alloc::borrow::Cow::Borrowed(
-                "hash check subscriber not initialized",
-            )))?;
-
-        while start.elapsed() < TIMEOUT {
-            if let Some(msg) = subscriber.receive().map_err(|_| SinkError::TransportDown)? {
-                return Ok(*msg.payload());
-            }
-            std::thread::sleep(poll_interval);
-        }
-
-        Err(SinkError::Timeout)
+        rx.recv_timeout(TIMEOUT).map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => SinkError::Timeout,
+            mpsc::RecvTimeoutError::Disconnected => SinkError::TransportDown,
+        })?
     }
 }
 
@@ -330,29 +281,7 @@ impl FaultSinkApi for FaultManagerSink {
 
     fn check_fault_catalog(&self) -> Result<bool, SinkError> {
         let catalog = FaultApi::get_fault_catalog();
-        let catalog_id = catalog.try_id().map_err(|e| {
-            SinkError::Other(alloc::borrow::Cow::Owned(format!("catalog id error: {e}")))
-        })?;
-        let hash_vec = Sha256Vec::try_from(catalog.config_hash()).map_err(|_| {
-            SinkError::Other(alloc::borrow::Cow::Borrowed(
-                "catalog hash too long for IPC",
-            ))
-        })?;
-        let event = DiagnosticEvent::Hash((catalog_id, hash_vec));
-        match self.sink_sender.try_send(WorkerMsg::Event {
-            event: Box::new(event),
-        }) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => return Err(SinkError::QueueFull),
-            Err(TrySendError::Disconnected(_)) => {
-                return Err(FaultManagerError::SendError(
-                    "Cannot send hash check: channel disconnected".into(),
-                )
-                .into());
-            }
-        }
-        // this will wait for the response
-        self.listen_hash_check_response()
+        self.check_catalog_hash(&catalog)
     }
 }
 
@@ -416,7 +345,6 @@ mod tests {
         let client = FaultManagerSink {
             sink_sender: tx,
             sink_thread: None,
-            hash_check_response_subscriber: None,
         };
         (client, rx)
     }
@@ -429,7 +357,6 @@ mod tests {
         let client = FaultManagerSink {
             sink_sender: tx,
             sink_thread: Some(handle),
-            hash_check_response_subscriber: None,
         };
         (client, rx)
     }
@@ -541,7 +468,6 @@ mod tests {
         let client = FaultManagerSink {
             sink_sender: tx,
             sink_thread: None,
-            hash_check_response_subscriber: None,
         };
 
         let fault_name = ShortString::from_bytes("Test".as_bytes()).unwrap();
@@ -609,7 +535,6 @@ mod tests {
         let client = FaultManagerSink {
             sink_sender: tx,
             sink_thread: None,
-            hash_check_response_subscriber: None,
         };
         // Drop the receiver to disconnect the channel
         drop(rx);
@@ -630,7 +555,6 @@ mod tests {
         let client = FaultManagerSink {
             sink_sender: tx,
             sink_thread: None,
-            hash_check_response_subscriber: None,
         };
         // Should not panic
         drop(client);
@@ -646,7 +570,6 @@ mod tests {
         let client = FaultManagerSink {
             sink_sender: tx,
             sink_thread: Some(handle),
-            hash_check_response_subscriber: None,
         };
         // Should not panic even though channel is disconnected
         drop(client);
@@ -660,7 +583,6 @@ mod tests {
         let client = Arc::new(FaultManagerSink {
             sink_sender: tx,
             sink_thread: None,
-            hash_check_response_subscriber: None,
         });
 
         // Spawn receiver that drains events

@@ -65,3 +65,7 @@ pub const ENABLING_CONDITION_NOTIFICATION_SERVICE_NAME: &str =
 /// tools send [`DfmQueryRequest`](crate::query_protocol::DfmQueryRequest)
 /// and receive [`DfmQueryResponse`](crate::query_protocol::DfmQueryResponse).
 pub const DFM_QUERY_SERVICE_NAME: &str = "dfm/query";
+
+/// Correlated catalog verification for paired endpoints (native request-response).
+/// No fallback to the legacy boolean broadcast is supported by v2 reporters.
+pub const DFM_CATALOG_SERVICE_NAME: &str = "dfm/catalog/v2";

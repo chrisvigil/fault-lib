@@ -90,3 +90,22 @@ pub trait DfmTransport: Send + 'static {
     /// Returns [`SinkError`] if the wait operation fails.
     fn wait(&self, timeout: Duration) -> Result<bool, SinkError>;
 }
+
+/// Paired reporter/DFM protocol, including requester-routed catalog verification.
+///
+/// Extends rather than changes the legacy [`DfmTransport`] integration point.
+/// Use `DiagnosticFaultManager::try_with_protocol_transport` to enable this
+/// protocol. Implementations own reply routes/handles and must never broadcast
+/// a verdict to unrelated reporters. Query/clear remains a separate service.
+pub trait DfmProtocolTransport: DfmTransport {
+    /// Poll a bounded batch of catalog requests without waiting for more work.
+    /// Invoke `verify` with each explicit request and send its verdict only to
+    /// that requester, echoing its request ID. No automatic retry is implied.
+    ///
+    /// # Errors
+    /// Returns a transport error if receiving or replying fails.
+    fn poll_catalog_requests(
+        &self,
+        verify: &dyn Fn(&common::reporter_protocol::CatalogVerificationRequest) -> bool,
+    ) -> Result<(), SinkError>;
+}

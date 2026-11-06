@@ -52,6 +52,7 @@ pub mod ipc_service_name;
 pub mod ipc_service_type;
 /// IPC wire types for DFM query/clear request-response protocol.
 pub mod query_protocol;
+pub mod reporter_protocol;
 /// Error types returned by fault sink implementations.
 pub mod sink_error;
 /// Fixed-size string types, metadata vectors, and the `DiagnosticEvent` envelope.

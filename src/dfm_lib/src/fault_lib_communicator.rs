@@ -35,25 +35,28 @@ use core::{
 use common::{
     enabling_condition::EnablingConditionNotification,
     ipc_service_name::{
-        DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME,
+        DFM_CATALOG_SERVICE_NAME, DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME,
         DIAGNOSTIC_FAULT_MANAGER_HASH_CHECK_RESPONSE_SERVICE_NAME,
         ENABLING_CONDITION_NOTIFICATION_SERVICE_NAME,
     },
     ipc_service_type::ServiceType,
+    reporter_protocol::{CatalogVerificationRequest, CatalogVerificationResponse},
     sink_error::SinkError,
     types::DiagnosticEvent,
 };
 use iceoryx2::{
     node::NodeBuilder,
-    port::{publisher::Publisher, subscriber::Subscriber},
+    port::{publisher::Publisher, server::Server, subscriber::Subscriber},
     prelude::{Node, NodeName, ServiceName},
 };
 use tracing::info;
 
 use crate::{
     enabling_condition_registry::EnablingConditionRegistry,
-    fault_record_processor::FaultRecordProcessor, query_server::DfmQueryServer,
-    sovd_fault_storage::SovdFaultStateStorage, transport::DfmTransport,
+    fault_record_processor::FaultRecordProcessor,
+    query_server::DfmQueryServer,
+    sovd_fault_storage::SovdFaultStateStorage,
+    transport::{DfmProtocolTransport, DfmTransport},
 };
 
 const DIAGNOSTIC_FAULT_MANAGER_LISTENER_NODE_NAME: &str = "fault_listener_node";
@@ -81,6 +84,8 @@ pub struct Iceoryx2Transport {
     catalog_hash_response_publisher: Publisher<ServiceType, bool, ()>,
     ec_notification_publisher: Publisher<ServiceType, EnablingConditionNotification, ()>,
     diagnostic_event_subscriber: Subscriber<ServiceType, DiagnosticEvent, ()>,
+    catalog_server:
+        Server<ServiceType, CatalogVerificationRequest, (), CatalogVerificationResponse, ()>,
     node: Node<ServiceType>,
 }
 
@@ -128,6 +133,37 @@ impl Iceoryx2Transport {
     /// Returns [`TransportInitError`] if any iceoryx2 node, service, or
     /// port cannot be created.
     pub fn try_new() -> Result<Self, TransportInitError> {
+        Self::create_with_service_names(
+            DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME,
+            DIAGNOSTIC_FAULT_MANAGER_HASH_CHECK_RESPONSE_SERVICE_NAME,
+            ENABLING_CONDITION_NOTIFICATION_SERVICE_NAME,
+            DFM_CATALOG_SERVICE_NAME,
+        )
+    }
+
+    /// Create a native paired endpoint in a deployment namespace.
+    ///
+    /// # Errors
+    /// Returns an initialization error if names or resources are invalid.
+    pub fn with_service_names(
+        event: &str,
+        catalog: &str,
+        notification: &str,
+    ) -> Result<Self, TransportInitError> {
+        Self::create_with_service_names(
+            event,
+            &format!("{catalog}/legacy_hash"),
+            notification,
+            catalog,
+        )
+    }
+
+    fn create_with_service_names(
+        event: &str,
+        hash: &str,
+        notification: &str,
+        catalog: &str,
+    ) -> Result<Self, TransportInitError> {
         let node_name = NodeName::new(DIAGNOSTIC_FAULT_MANAGER_LISTENER_NODE_NAME)
             .map_err(|e| TransportInitError::NodeCreation(format!("{e:?}")))?;
         let node = NodeBuilder::new()
@@ -135,9 +171,8 @@ impl Iceoryx2Transport {
             .create::<ServiceType>()
             .map_err(|e| TransportInitError::NodeCreation(format!("{e:?}")))?;
 
-        let diagnostic_event_subscriber_service_name =
-            ServiceName::new(DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME)
-                .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
+        let diagnostic_event_subscriber_service_name = ServiceName::new(event)
+            .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
         let diagnostic_event_subscriber_service = node
             .service_builder(&diagnostic_event_subscriber_service_name)
             .publish_subscribe::<DiagnosticEvent>()
@@ -148,9 +183,8 @@ impl Iceoryx2Transport {
             .create()
             .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
 
-        let hash_response_service_name =
-            ServiceName::new(DIAGNOSTIC_FAULT_MANAGER_HASH_CHECK_RESPONSE_SERVICE_NAME)
-                .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
+        let hash_response_service_name = ServiceName::new(hash)
+            .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
         let hash_response_service = node
             .service_builder(&hash_response_service_name)
             .publish_subscribe::<bool>()
@@ -162,9 +196,8 @@ impl Iceoryx2Transport {
             .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
 
         // Enabling condition notification publisher (DFM → FaultLib)
-        let ec_notification_service_name =
-            ServiceName::new(ENABLING_CONDITION_NOTIFICATION_SERVICE_NAME)
-                .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
+        let ec_notification_service_name = ServiceName::new(notification)
+            .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
         let ec_notification_service = node
             .service_builder(&ec_notification_service_name)
             .publish_subscribe::<EnablingConditionNotification>()
@@ -175,10 +208,23 @@ impl Iceoryx2Transport {
             .create()
             .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
 
+        let catalog_name = ServiceName::new(catalog)
+            .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
+        let service = node
+            .service_builder(&catalog_name)
+            .request_response::<CatalogVerificationRequest, CatalogVerificationResponse>()
+            .open_or_create()
+            .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
+        let catalog_server = service
+            .server_builder()
+            .create()
+            .map_err(|e| TransportInitError::ServiceCreation(format!("{e:?}")))?;
+
         Ok(Iceoryx2Transport {
             catalog_hash_response_publisher,
             ec_notification_publisher,
             diagnostic_event_subscriber,
+            catalog_server,
             node,
         })
     }
@@ -191,51 +237,40 @@ impl Iceoryx2Transport {
     #[cfg(not(miri))]
     #[allow(clippy::expect_used, clippy::unwrap_used)]
     pub(crate) fn with_test_services(names: &TestServiceNames) -> Self {
-        let node_name = NodeName::new("test_fault_listener_node").unwrap();
-        let node = NodeBuilder::new()
-            .name(&node_name)
-            .create::<ServiceType>()
-            .expect("Failed to create test listener node");
+        Self::create_with_service_names(
+            &names.event,
+            &names.hash_response,
+            &names.ec_notification,
+            &format!("{}/catalog", names.event),
+        )
+        .unwrap()
+    }
+}
 
-        let event_svc_name = ServiceName::new(&names.event).unwrap();
-        let event_service = node
-            .service_builder(&event_svc_name)
-            .publish_subscribe::<DiagnosticEvent>()
-            .open_or_create()
-            .expect("Failed to create test event service");
-        let diagnostic_event_subscriber = event_service
-            .subscriber_builder()
-            .create()
-            .expect("Failed to create test subscriber");
-
-        let hash_svc_name = ServiceName::new(&names.hash_response).unwrap();
-        let hash_service = node
-            .service_builder(&hash_svc_name)
-            .publish_subscribe::<bool>()
-            .open_or_create()
-            .expect("Failed to create test hash service");
-        let catalog_hash_response_publisher = hash_service
-            .publisher_builder()
-            .create()
-            .expect("Failed to create test hash publisher");
-
-        let ec_svc_name = ServiceName::new(&names.ec_notification).unwrap();
-        let ec_service = node
-            .service_builder(&ec_svc_name)
-            .publish_subscribe::<EnablingConditionNotification>()
-            .open_or_create()
-            .expect("Failed to create test EC service");
-        let ec_notification_publisher = ec_service
-            .publisher_builder()
-            .create()
-            .expect("Failed to create test EC publisher");
-
-        Iceoryx2Transport {
-            catalog_hash_response_publisher,
-            ec_notification_publisher,
-            diagnostic_event_subscriber,
-            node,
+impl DfmProtocolTransport for Iceoryx2Transport {
+    fn poll_catalog_requests(
+        &self,
+        verify: &dyn Fn(&CatalogVerificationRequest) -> bool,
+    ) -> Result<(), SinkError> {
+        // Bound each poll so catalog traffic cannot indefinitely delay faults,
+        // cycle tracking, queries or shutdown.
+        for _ in 0..64 {
+            let Some(request) = self
+                .catalog_server
+                .receive()
+                .map_err(|_| SinkError::TransportDown)?
+            else {
+                break;
+            };
+            let response = CatalogVerificationResponse {
+                request_id: request.payload().request_id,
+                matches: verify(request.payload()),
+            };
+            request
+                .send_copy(response)
+                .map_err(|_| SinkError::TransportDown)?;
         }
+        Ok(())
     }
 }
 
@@ -314,6 +349,65 @@ pub fn run_dfm_loop<T: DfmTransport, S: SovdFaultStateStorage>(
     cycle_time: Duration,
     extensions: &DfmLoopExtensions<'_, S>,
 ) {
+    run_dfm_loop_with_catalogs(
+        transport,
+        shutdown,
+        processor,
+        ec_registry,
+        cycle_provider,
+        cycle_tracker,
+        cycle_time,
+        extensions,
+        |_, _| Ok(()),
+    );
+}
+
+/// Run the paired protocol while keeping fault/condition processing shared with
+/// the legacy loop. Query/clear remains a separate optional extension.
+#[allow(clippy::too_many_arguments)]
+pub fn run_protocol_dfm_loop<T: DfmProtocolTransport, S: SovdFaultStateStorage>(
+    transport: &T,
+    shutdown: &AtomicBool,
+    processor: &mut FaultRecordProcessor<S>,
+    ec_registry: &mut EnablingConditionRegistry,
+    cycle_provider: Option<
+        &Arc<std::sync::Mutex<Box<dyn crate::operation_cycle::OperationCycleProvider>>>,
+    >,
+    cycle_tracker: &Arc<std::sync::RwLock<crate::operation_cycle::OperationCycleTracker>>,
+    cycle_time: Duration,
+    extensions: &DfmLoopExtensions<'_, S>,
+) {
+    run_dfm_loop_with_catalogs(
+        transport,
+        shutdown,
+        processor,
+        ec_registry,
+        cycle_provider,
+        cycle_tracker,
+        cycle_time,
+        extensions,
+        |transport, processor| {
+            transport.poll_catalog_requests(&|request| {
+                processor.check_hash_sum(&request.catalog_id, &request.hash)
+            })
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_dfm_loop_with_catalogs<T: DfmTransport, S: SovdFaultStateStorage>(
+    transport: &T,
+    shutdown: &AtomicBool,
+    processor: &mut FaultRecordProcessor<S>,
+    ec_registry: &mut EnablingConditionRegistry,
+    cycle_provider: Option<
+        &Arc<std::sync::Mutex<Box<dyn crate::operation_cycle::OperationCycleProvider>>>,
+    >,
+    cycle_tracker: &Arc<std::sync::RwLock<crate::operation_cycle::OperationCycleTracker>>,
+    cycle_time: Duration,
+    extensions: &DfmLoopExtensions<'_, S>,
+    poll_catalogs: impl Fn(&T, &FaultRecordProcessor<S>) -> Result<(), SinkError>,
+) {
     info!("DFM transport listening...");
     while !shutdown.load(Ordering::Acquire) {
         // Wait for one cycle. Returns false if the transport node died.
@@ -348,6 +442,10 @@ pub fn run_dfm_loop<T: DfmTransport, S: SovdFaultStateStorage>(
                     tracing::trace!("Operation cycle '{name}' incremented via provider");
                 }
             }
+        }
+
+        if let Err(e) = poll_catalogs(transport, processor) {
+            tracing::error!("Catalog protocol error: {e:?}");
         }
 
         // Drain all available messages

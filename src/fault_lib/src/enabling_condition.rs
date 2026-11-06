@@ -446,15 +446,28 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&calls);
         let _monitor = manager
-            .register_monitor(vec!["engine.running".into()], Arc::new(move |_: &str, _| {
-                observed.fetch_add(1, Ordering::SeqCst);
-            }))
+            .register_monitor(
+                vec!["engine.running".into()],
+                Arc::new(move |_: &str, _| {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                }),
+            )
             .unwrap();
         let condition = manager.register_condition("engine.running").unwrap();
-        assert_eq!(condition.report_status(EnablingConditionStatus::Active), Err(SinkError::QueueFull));
-        assert_eq!(manager.get_status("engine.running"), Some(EnablingConditionStatus::Active));
+        assert_eq!(
+            condition.report_status(EnablingConditionStatus::Active),
+            Err(SinkError::QueueFull)
+        );
+        assert_eq!(
+            manager.get_status("engine.running"),
+            Some(EnablingConditionStatus::Active)
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert!(condition.report_status(EnablingConditionStatus::Active).is_ok());
+        assert!(
+            condition
+                .report_status(EnablingConditionStatus::Active)
+                .is_ok()
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 

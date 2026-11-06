@@ -53,9 +53,10 @@ pub mod transport;
 
 // Re-export key types for convenience
 pub use aging_manager::{AgingManager, AgingState};
+pub use diagnostic_fault_manager::DfmInitError;
 pub use enabling_condition_registry::EnablingConditionRegistry;
 pub use fault_lib_communicator::{
-    DfmLoopExtensions, Iceoryx2Transport, TransportInitError, run_dfm_loop,
+    DfmLoopExtensions, Iceoryx2Transport, TransportInitError, run_dfm_loop, run_protocol_dfm_loop,
 };
 pub use operation_cycle::{
     CycleEventType, CycleSource, ManualCycleProvider, OperationCycleEvent, OperationCycleProvider,
@@ -63,7 +64,7 @@ pub use operation_cycle::{
 };
 pub use query_api::{DfmQueryApi, DirectDfmQuery};
 pub use query_ipc::Iceoryx2DfmQuery;
-pub use transport::DfmTransport;
+pub use transport::{DfmProtocolTransport, DfmTransport};
 
 #[cfg(test)]
 mod dfm_test_utils;

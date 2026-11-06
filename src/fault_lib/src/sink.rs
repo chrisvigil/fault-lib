@@ -42,13 +42,15 @@ impl LogHook for NoOpLogHook {
 
 /// Sink abstracts the transport to the Diagnostic Fault Manager.
 ///
-/// Non-blocking contract:
+/// Non-blocking publishing contract (`publish` and `send_event`):
 /// - MUST return quickly (enqueue only) without waiting on IPC/network/disk.
 /// - SHOULD avoid allocating excessively or performing locking that can contend with hot paths.
 /// - Backpressure and retry are internal; caller only gets enqueue success/failure.
-/// - Lifetime: installed once in `FaultApi::new` and lives for the duration of the process.
+/// - Catalog checking is a separate bounded, potentially blocking operation.
+/// - Lifetime: retained by the initialized API and reporters.
 ///
-/// Implementations can be S-CORE IPC.
+/// Platform transports should implement `ReporterTransport` and use
+/// `FaultApi::try_new_with_transport`; the library then supplies this queueing sink.
 #[cfg_attr(test, automock)]
 /// # Errors
 ///

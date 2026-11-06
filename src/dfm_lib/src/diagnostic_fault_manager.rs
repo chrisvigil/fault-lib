@@ -36,14 +36,38 @@ use crate::{
     fault_catalog_registry::FaultCatalogRegistry,
     fault_lib_communicator::{
         DEFAULT_DFM_CYCLE_TIME, DfmLoopExtensions, Iceoryx2Transport, run_dfm_loop,
+        run_protocol_dfm_loop,
     },
     fault_record_processor::FaultRecordProcessor,
     operation_cycle::{OperationCycleProvider, OperationCycleTracker},
     query_server::DfmQueryServer,
     sovd_fault_manager::SovdFaultManager,
     sovd_fault_storage::SovdFaultStateStorage,
-    transport::DfmTransport,
+    transport::{DfmProtocolTransport, DfmTransport},
 };
+
+/// Startup failures reported to the constructing thread.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum DfmInitError {
+    #[error("DFM worker spawn failed: {0}")]
+    ThreadSpawn(String),
+    #[error("DFM transport initialization failed: {0}")]
+    Transport(#[from] common::sink_error::SinkError),
+    #[error("DFM worker initialization timed out or disconnected")]
+    WorkerInitialization,
+}
+
+type DfmLoop<S, T> = fn(
+    &T,
+    &AtomicBool,
+    &mut FaultRecordProcessor<S>,
+    &mut EnablingConditionRegistry,
+    Option<&Arc<Mutex<Box<dyn OperationCycleProvider>>>>,
+    &Arc<RwLock<OperationCycleTracker>>,
+    core::time::Duration,
+    &DfmLoopExtensions<'_, S>,
+);
 
 /// Central DFM orchestrator, generic over storage `S` and transport `T`.
 ///
@@ -91,7 +115,11 @@ impl<S: SovdFaultStateStorage + 'static> DiagnosticFaultManager<S, Iceoryx2Trans
         registry: FaultCatalogRegistry,
         provider: Option<Box<dyn OperationCycleProvider>>,
     ) -> Self {
-        Self::with_transport(storage, registry, provider, false, Iceoryx2Transport::new)
+        Self::try_with_protocol_transport(storage, registry, provider, false, || {
+            Iceoryx2Transport::try_new()
+                .map_err(|e| common::sink_error::SinkError::Other(e.to_string().into()))
+        })
+        .expect("DFM initialization failed")
     }
 
     /// Create a DFM with query server enabled for external IPC access.
@@ -104,7 +132,11 @@ impl<S: SovdFaultStateStorage + 'static> DiagnosticFaultManager<S, Iceoryx2Trans
     /// Panics if the receiver thread cannot be spawned.
     #[allow(clippy::expect_used)]
     pub fn with_query_server(storage: S, registry: FaultCatalogRegistry) -> Self {
-        Self::with_transport(storage, registry, None, true, Iceoryx2Transport::new)
+        Self::try_with_protocol_transport(storage, registry, None, true, || {
+            Iceoryx2Transport::try_new()
+                .map_err(|e| common::sink_error::SinkError::Other(e.to_string().into()))
+        })
+        .expect("DFM initialization failed")
     }
 }
 
@@ -130,6 +162,25 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
         enable_query_server: bool,
         transport_factory: impl FnOnce() -> T + Send + 'static,
     ) -> Self {
+        Self::spawn(
+            storage,
+            registry,
+            provider,
+            enable_query_server,
+            move || Ok(transport_factory()),
+            run_dfm_loop::<T, S>,
+        )
+        .expect("DFM initialization failed")
+    }
+
+    fn spawn(
+        storage: S,
+        registry: FaultCatalogRegistry,
+        provider: Option<Box<dyn OperationCycleProvider>>,
+        enable_query_server: bool,
+        transport_factory: impl FnOnce() -> Result<T, common::sink_error::SinkError> + Send + 'static,
+        run_loop: DfmLoop<S, T>,
+    ) -> Result<Self, DfmInitError> {
         let shutdown = Arc::new(AtomicBool::new(false));
         let storage = Arc::new(storage);
         let registry = Arc::new(registry);
@@ -148,11 +199,18 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
         let worker_registry = Arc::clone(&registry);
 
         let worker_shutdown = Arc::clone(&shutdown);
+        let (init_tx, init_rx) = std::sync::mpsc::sync_channel(1);
         let handle: JoinHandle<()> = thread::Builder::new()
             .name("fault_lib_receiver_thread".into())
             .spawn(move || {
                 let mut ec_registry = EnablingConditionRegistry::new();
-                let transport = transport_factory();
+                let transport = match transport_factory() {
+                    Ok(transport) => transport,
+                    Err(error) => {
+                        let _ = init_tx.send(Err(error));
+                        return;
+                    }
+                };
 
                 let query_server = if enable_query_server {
                     match iceoryx2::node::NodeBuilder::new()
@@ -183,7 +241,11 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
                     query_server: query_server.as_ref(),
                 };
 
-                run_dfm_loop(
+                if init_tx.send(Ok(())).is_err() {
+                    return;
+                }
+
+                run_loop(
                     &transport,
                     &worker_shutdown,
                     &mut { processor },
@@ -194,9 +256,21 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
                     &extensions,
                 );
             })
-            .expect("Failed to spawn the fault_lib_receiver_thread");
+            .map_err(|e| DfmInitError::ThreadSpawn(e.to_string()))?;
 
-        Self {
+        match init_rx.recv_timeout(core::time::Duration::from_secs(5)) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let _ = handle.join();
+                return Err(DfmInitError::Transport(error));
+            }
+            Err(_) => {
+                shutdown.store(true, Ordering::Release);
+                return Err(DfmInitError::WorkerInitialization);
+            }
+        }
+
+        Ok(Self {
             shutdown,
             fault_lib_receiver_thread: Some(handle),
             storage,
@@ -204,7 +278,7 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
             cycle_tracker,
             cycle_provider,
             _transport: core::marker::PhantomData,
-        }
+        })
     }
 
     /// Provides shared access to the operation cycle tracker.
@@ -235,6 +309,32 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
     #[must_use]
     pub fn query_api(&self) -> crate::query_api::DirectDfmQuery<S> {
         crate::query_api::DirectDfmQuery::new(Arc::clone(&self.storage), Arc::clone(&self.registry))
+    }
+}
+
+impl<S: SovdFaultStateStorage + 'static, T: DfmProtocolTransport> DiagnosticFaultManager<S, T> {
+    /// Create a DFM using the paired protocol. The factory runs on the receiver
+    /// thread; its failure is returned before a manager handle is exposed.
+    /// Legacy `with_transport` remains available but does not poll v2 catalogs.
+    /// Query transport is independently selected by `enable_query_server`.
+    ///
+    /// # Errors
+    /// Returns [`DfmInitError`] on factory failure, spawn failure or startup timeout.
+    pub fn try_with_protocol_transport(
+        storage: S,
+        registry: FaultCatalogRegistry,
+        provider: Option<Box<dyn OperationCycleProvider>>,
+        enable_query_server: bool,
+        transport_factory: impl FnOnce() -> Result<T, common::sink_error::SinkError> + Send + 'static,
+    ) -> Result<Self, DfmInitError> {
+        Self::spawn(
+            storage,
+            registry,
+            provider,
+            enable_query_server,
+            transport_factory,
+            run_protocol_dfm_loop::<T, S>,
+        )
     }
 }
 
@@ -285,6 +385,27 @@ mod tests {
     }
 
     // ---------- Wiring and construction ----------
+
+    #[test]
+    fn paired_factory_failure_is_reported_from_worker() {
+        let parent = std::thread::current().id();
+        let result = DiagnosticFaultManager::<_, Iceoryx2Transport>::try_with_protocol_transport(
+            InMemoryStorage::new(),
+            owned_registry(),
+            None,
+            false,
+            move || {
+                assert_ne!(std::thread::current().id(), parent);
+                Err(common::sink_error::SinkError::TransportDown)
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(DfmInitError::Transport(
+                common::sink_error::SinkError::TransportDown
+            ))
+        ));
+    }
 
     #[test]
     #[serial(ipc)]

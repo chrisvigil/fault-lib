@@ -31,8 +31,10 @@
 //!   fault detection based on DFM-broadcast status changes.
 //! - **Reporter-side debounce** — descriptor-declared policies filter noisy
 //!   events before they hit IPC.
-//! - **Pluggable transport** — implement [`FaultSinkApi`] (or use the built-in
-//!   iceoryx2 sink) and [`LogHook`] for observability.
+//! - **Pluggable transport** — implement [`ReporterTransport`] and initialize
+//!   through [`FaultApi::try_new_with_transport`], or use the default iceoryx2
+//!   adapter. [`FaultSinkApi`] remains the reporting seam and [`LogHook`] handles
+//!   observability independently.
 //!
 //! See [`enabling_condition`] for the enabling-condition subsystem.
 
@@ -42,8 +44,10 @@ extern crate alloc;
 pub mod api;
 pub mod catalog;
 pub mod enabling_condition;
+pub mod iceoryx2_transport;
 pub mod reporter;
 pub mod sink;
+pub mod transport;
 
 mod fault_manager_sink;
 mod ipc_worker;
@@ -57,6 +61,7 @@ pub use enabling_condition::{
     EnablingCondition, EnablingConditionCallback, EnablingConditionError, FaultMonitor,
 };
 pub use sink::{FaultSinkApi, LogHook, NoOpLogHook};
+pub use transport::ReporterTransport;
 
 pub mod utils;
 

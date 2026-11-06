@@ -56,6 +56,17 @@ rust_library(
 # crate, ensuring tests that use real iceoryx2 shared-memory resources never
 # run concurrently.  No global RUST_TEST_THREADS=1 is needed.
 rust_test(
+    name = "transport_factory_tests",
+    srcs = ["tests/transport_factory.rs"],
+    compile_data = ["tests/data/hvac_fault_catalog.json"],
+    edition = "2024",
+    deps = [
+        ":fault_lib",
+        "//src/common",
+    ],
+)
+
+rust_test(
     name = "tests",
     srcs = [":fault_lib_srcs"],
     data = glob(["tests/data/**"]),

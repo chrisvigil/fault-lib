@@ -70,6 +70,23 @@ impl FaultApi {
     /// Returns `InitError::CatalogVerification` if catalog hash check fails.
     #[tracing::instrument(skip(catalog))]
     pub fn try_new(catalog: FaultCatalog) -> Result<FaultApi, InitError> {
+        Self::try_new_with_transport(
+            catalog,
+            crate::iceoryx2_transport::Iceoryx2ReporterTransport::try_new,
+        )
+    }
+
+    /// Initialize with a platform-owned endpoint factory. The library owns the
+    /// bounded enqueue worker and retries; the factory runs on that worker.
+    /// Failed construction or verification leaves global state uncommitted.
+    ///
+    /// # Errors
+    /// Returns an initialization error on factory failure, timeout, mismatch,
+    /// or an already initialized singleton.
+    pub fn try_new_with_transport<T: crate::transport::ReporterTransport>(
+        catalog: FaultCatalog,
+        factory: impl FnOnce() -> Result<T, SinkError> + Send + 'static,
+    ) -> Result<FaultApi, InitError> {
         let _guard = INIT_GUARD
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -87,7 +104,7 @@ impl FaultApi {
         let ec_manager = Arc::new(EnablingConditionManager::new());
 
         // Sink created with valid Weak to EC manager.
-        let concrete_sink = FaultManagerSink::with_ec_manager(Arc::downgrade(&ec_manager))?;
+        let concrete_sink = FaultManagerSink::with_transport(Arc::downgrade(&ec_manager), factory)?;
 
         // Validate catalog hash BEFORE committing to global state.
         // On failure the caller can retry with different input.

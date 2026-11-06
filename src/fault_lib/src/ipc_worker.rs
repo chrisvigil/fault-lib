@@ -13,25 +13,17 @@ use alloc::{collections::VecDeque, sync::Weak};
 use core::time::Duration;
 use std::{sync::mpsc, time::Instant};
 
-use common::{
-    enabling_condition::EnablingConditionNotification,
-    ipc_service_name::{
-        DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME, ENABLING_CONDITION_NOTIFICATION_SERVICE_NAME,
-    },
-    ipc_service_type::ServiceType,
-    sink_error::SinkError,
-    types::DiagnosticEvent,
-};
-use iceoryx2::{
-    port::{publisher::Publisher, subscriber::Subscriber},
-    prelude::{NodeBuilder, ServiceName},
-};
+use common::{sink_error::SinkError, types::DiagnosticEvent};
 use tracing::{debug, error, info, warn};
 
 use crate::{
     enabling_condition::EnablingConditionManager,
-    fault_manager_sink::{SinkInitError, WorkerMsg, WorkerReceiver},
+    fault_manager_sink::{WorkerMsg, WorkerReceiver},
+    transport::ReporterTransport,
 };
+
+#[cfg(test)]
+use crate::{fault_manager_sink::SinkInitError, iceoryx2_transport::Iceoryx2ReporterTransport};
 
 // ============================================================================
 // Retry Configuration (fault_lib-internal, NOT transferred via IPC)
@@ -144,9 +136,9 @@ impl IpcWorkerState {
     /// The `publish_fn` closure abstracts the actual IPC send, enabling
     /// unit testing without iceoryx2.
     #[allow(clippy::arithmetic_side_effects)]
-    fn process_retries<F>(&mut self, publish_fn: &F)
+    fn process_retries<F>(&mut self, mut publish_fn: F)
     where
-        F: Fn(&DiagnosticEvent) -> Result<(), SinkError>,
+        F: FnMut(&DiagnosticEvent) -> Result<(), SinkError>,
     {
         let now = Instant::now();
         let mut still_pending = VecDeque::new();
@@ -209,34 +201,23 @@ const RECV_TIMEOUT: Duration = Duration::from_millis(50);
 
 pub struct IpcWorker {
     sink_receiver: WorkerReceiver,
-    diagnostic_publisher: Option<Publisher<ServiceType, DiagnosticEvent, ()>>,
-    ec_notification_subscriber: Option<Subscriber<ServiceType, EnablingConditionNotification, ()>>,
+    transport: Box<dyn ReporterTransport>,
     ec_manager: Weak<EnablingConditionManager>,
     state: IpcWorkerState,
 }
 
 impl IpcWorker {
-    pub fn new(
+    pub(crate) fn with_transport(
         sink_receiver: WorkerReceiver,
+        transport: impl ReporterTransport,
         ec_manager: Weak<EnablingConditionManager>,
-    ) -> Result<Self, SinkInitError> {
-        Self::with_retry_config(sink_receiver, RetryConfig::default(), ec_manager)
-    }
-
-    /// Create an IPC worker with custom retry config.
-    ///
-    /// Uses the default production service name for the event publisher.
-    pub fn with_retry_config(
-        sink_receiver: WorkerReceiver,
-        retry_config: RetryConfig,
-        ec_manager: Weak<EnablingConditionManager>,
-    ) -> Result<Self, SinkInitError> {
-        Self::create(
+    ) -> Self {
+        Self {
             sink_receiver,
-            retry_config,
-            DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME,
+            transport: Box::new(transport),
             ec_manager,
-        )
+            state: IpcWorkerState::new(RetryConfig::default()),
+        }
     }
 
     /// Create an IPC worker with a custom service name (test isolation).
@@ -263,75 +244,27 @@ impl IpcWorker {
     ///
     /// Returns `SinkInitError::IpcService` if iceoryx2 node, service, or
     /// publisher creation fails (e.g. no shared memory, no permissions).
+    #[cfg(test)]
     fn create(
         sink_receiver: WorkerReceiver,
         retry_config: RetryConfig,
         service_name: &str,
         ec_manager: Weak<EnablingConditionManager>,
     ) -> Result<Self, SinkInitError> {
-        let node = NodeBuilder::new()
-            .create::<ServiceType>()
-            .map_err(|e| SinkInitError::IpcService(format!("node creation: {e}")))?;
-        let event_publisher_service_name = ServiceName::new(service_name).map_err(|e| {
-            SinkInitError::IpcService(format!("service name '{service_name}': {e}"))
-        })?;
-        let event_publisher_service = node
-            .service_builder(&event_publisher_service_name)
-            .publish_subscribe::<DiagnosticEvent>()
-            .open_or_create()
-            .map_err(|e| SinkInitError::IpcService(format!("event publisher service: {e}")))?;
-        let publisher = event_publisher_service
-            .publisher_builder()
-            .create()
-            .map_err(|e| SinkInitError::IpcService(format!("event publisher: {e}")))?;
-
-        // EC notification subscriber is best-effort — may fail if DFM not running
-        let ec_notification_subscriber =
-            ServiceName::new(ENABLING_CONDITION_NOTIFICATION_SERVICE_NAME)
-                .ok()
-                .and_then(|svc_name| {
-                    node.service_builder(&svc_name)
-                        .publish_subscribe::<EnablingConditionNotification>()
-                        .open_or_create()
-                        .ok()
-                })
-                .and_then(|service| service.subscriber_builder().create().ok());
-
-        if ec_notification_subscriber.is_some() {
-            debug!("EC notification subscriber created");
-        } else {
-            debug!("EC notification subscriber not available (DFM may not be running)");
-        }
-
-        Ok(Self {
-            sink_receiver,
-            diagnostic_publisher: Some(publisher),
-            ec_notification_subscriber,
-            ec_manager,
-            state: IpcWorkerState::new(retry_config),
-        })
+        let transport = Iceoryx2ReporterTransport::with_service_names(
+            service_name,
+            &format!("{service_name}/catalog"),
+            &format!("{service_name}/notifications"),
+        )
+        .map_err(|e| SinkInitError::IpcService(e.to_string()))?;
+        let mut worker = Self::with_transport(sink_receiver, transport, ec_manager);
+        worker.state = IpcWorkerState::new(retry_config);
+        Ok(worker)
     }
 
-    /// Attempt to publish an event via iceoryx2.
-    ///
-    /// Takes a reference and clones into shared memory — the clone cost is
-    /// negligible for `#[repr(C)]` fixed-size types (effectively a memcpy).
-    fn publish_event(&self, event: &DiagnosticEvent) -> Result<(), SinkError> {
-        let publisher = self
-            .diagnostic_publisher
-            .as_ref()
-            .ok_or(SinkError::TransportDown)?;
-        let sample = publisher
-            .loan_uninit()
-            .map_err(|_| SinkError::TransportDown)?;
-        let sample = sample.write_payload(event.clone());
-        match sample.send().map_err(|_| SinkError::TransportDown) {
-            Ok(_) => {
-                debug!("Event successfully sent!");
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+    /// Attempt one send via the worker-owned endpoint.
+    fn publish_event(&mut self, event: &DiagnosticEvent) -> Result<(), SinkError> {
+        self.transport.publish_event(event)
     }
 
     pub fn run(&mut self) {
@@ -354,6 +287,12 @@ impl IpcWorker {
                         }
                     }
                 }
+                Ok(WorkerMsg::VerifyCatalog { request, response }) => {
+                    let result = self
+                        .transport
+                        .verify_catalog(request, Duration::from_millis(500));
+                    let _ = response.try_send(result);
+                }
                 Ok(WorkerMsg::Start(parent)) => {
                     debug!("Late start message received");
                     parent.unpark();
@@ -372,18 +311,9 @@ impl IpcWorker {
             }
 
             // Process retry queue (borrows publisher and state as separate fields)
-            let publisher = &self.diagnostic_publisher;
-            self.state.process_retries(&|event: &DiagnosticEvent| {
-                let pub_ref = publisher.as_ref().ok_or(SinkError::TransportDown)?;
-                let sample = pub_ref
-                    .loan_uninit()
-                    .map_err(|_| SinkError::TransportDown)?;
-                let sample = sample.write_payload(event.clone());
-                sample
-                    .send()
-                    .map_err(|_| SinkError::TransportDown)
-                    .map(|_| ())
-            });
+            let transport = &mut self.transport;
+            self.state
+                .process_retries(|event: &DiagnosticEvent| transport.publish_event(event));
 
             // Poll for enabling condition notifications from DFM
             self.poll_ec_notifications();
@@ -395,20 +325,15 @@ impl IpcWorker {
 
     /// Poll the enabling condition notification subscriber and dispatch
     /// received notifications to the local `EnablingConditionManager`.
-    fn poll_ec_notifications(&self) {
-        let Some(subscriber) = self.ec_notification_subscriber.as_ref() else {
-            return;
-        };
-
+    fn poll_ec_notifications(&mut self) {
         let Some(manager) = self.ec_manager.upgrade() else {
             return;
         };
 
         // Drain all available notifications
         loop {
-            match subscriber.receive() {
-                Ok(Some(sample)) => {
-                    let notification = sample.payload();
+            match self.transport.receive_notification() {
+                Ok(Some(notification)) => {
                     debug!(
                         "Received EC notification: {} -> {:?}",
                         notification.id, notification.status
@@ -491,6 +416,60 @@ mod tests {
     }
 
     // ---------- RetryConfig defaults ----------
+
+    #[test]
+    fn worker_retries_only_faults_and_flushes_cache_on_exit() {
+        use crate::ReporterTransport;
+        use common::{
+            enabling_condition::EnablingConditionNotification,
+            reporter_protocol::CatalogVerificationRequest,
+        };
+
+        struct FailingEndpoint(std::sync::Arc<std::sync::Mutex<Vec<bool>>>);
+        impl ReporterTransport for FailingEndpoint {
+            fn publish_event(&mut self, event: &DiagnosticEvent) -> Result<(), SinkError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(matches!(event, DiagnosticEvent::Fault(_)));
+                Err(SinkError::TransportDown)
+            }
+            fn verify_catalog(
+                &mut self,
+                _: CatalogVerificationRequest,
+                _: Duration,
+            ) -> Result<bool, SinkError> {
+                Ok(true)
+            }
+            fn receive_notification(
+                &mut self,
+            ) -> Result<Option<EnablingConditionNotification>, SinkError> {
+                Ok(None)
+            }
+        }
+        let attempts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (tx, rx) = mpsc::channel();
+        tx.send(WorkerMsg::Start(thread::current())).unwrap();
+        tx.send(WorkerMsg::Event {
+            event: Box::new(DiagnosticEvent::EnablingConditionRegister(
+                crate::utils::to_static_short_string("condition").unwrap(),
+            )),
+        })
+        .unwrap();
+        tx.send(WorkerMsg::Event {
+            event: Box::new(stub_fault_event()),
+        })
+        .unwrap();
+        tx.send(WorkerMsg::Exit).unwrap();
+        let mut worker = IpcWorker::with_transport(
+            rx,
+            FailingEndpoint(std::sync::Arc::clone(&attempts)),
+            Weak::new(),
+        );
+        worker.run();
+        // EC: one attempt. Fault: initial send, immediate retry, final flush.
+        assert_eq!(*attempts.lock().unwrap(), vec![false, true, true, true]);
+    }
 
     #[test]
     fn retry_config_defaults_are_sensible() {
@@ -623,7 +602,7 @@ mod tests {
         state.cache_for_retry(stub_fault_event());
 
         let call_count = AtomicUsize::new(0);
-        state.process_retries(&|_event| {
+        state.process_retries(|_event| {
             call_count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         });
@@ -646,7 +625,7 @@ mod tests {
         state.cache_for_retry(stub_fault_event());
 
         // First process: fails, requeued
-        state.process_retries(&|_event| Err(SinkError::TransportDown));
+        state.process_retries(|_event| Err(SinkError::TransportDown));
         assert_eq!(
             state.retry_queue_len(),
             1,
@@ -672,7 +651,7 @@ mod tests {
 
         // Process 3 times — each time fails, last time drops
         for _ in 0..3 {
-            state.process_retries(&|_event| Err(SinkError::TransportDown));
+            state.process_retries(|_event| Err(SinkError::TransportDown));
         }
 
         assert_eq!(state.retry_queue_len(), 0, "Should drop after max_retries");
@@ -688,12 +667,12 @@ mod tests {
         state.cache_for_retry(stub_fault_event());
 
         // First process: fail → requeued with next_retry ~200ms in future
-        state.process_retries(&|_event| Err(SinkError::TransportDown));
+        state.process_retries(|_event| Err(SinkError::TransportDown));
         assert_eq!(state.retry_queue_len(), 1);
 
         // Immediate second process: backoff not elapsed, should NOT retry
         let call_count = AtomicUsize::new(0);
-        state.process_retries(&|_event| {
+        state.process_retries(|_event| {
             call_count.fetch_add(1, Ordering::SeqCst);
             Err(SinkError::TransportDown)
         });
@@ -723,7 +702,7 @@ mod tests {
         let fail_times = 2;
 
         // Round 1: fail
-        state.process_retries(&|_event| {
+        state.process_retries(|_event| {
             let n = attempts.fetch_add(1, Ordering::SeqCst);
             if n < fail_times {
                 fail_count.fetch_add(1, Ordering::SeqCst);
@@ -735,7 +714,7 @@ mod tests {
         assert_eq!(state.retry_queue_len(), 1); // Still queued (failed)
 
         // Round 2: fail
-        state.process_retries(&|_event| {
+        state.process_retries(|_event| {
             let n = attempts.fetch_add(1, Ordering::SeqCst);
             if n < fail_times {
                 fail_count.fetch_add(1, Ordering::SeqCst);
@@ -747,7 +726,7 @@ mod tests {
         assert_eq!(state.retry_queue_len(), 1); // Still queued (failed again)
 
         // Round 3: succeed
-        state.process_retries(&|_event| {
+        state.process_retries(|_event| {
             let n = attempts.fetch_add(1, Ordering::SeqCst);
             if n < fail_times {
                 fail_count.fetch_add(1, Ordering::SeqCst);
@@ -782,7 +761,7 @@ mod tests {
 
         // All succeed
         let call_count = AtomicUsize::new(0);
-        state.process_retries(&|_event| {
+        state.process_retries(|_event| {
             call_count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         });
