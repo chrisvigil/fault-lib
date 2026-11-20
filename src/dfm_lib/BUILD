@@ -15,6 +15,43 @@ filegroup(
     srcs = glob(["src/**/*.rs"]),
 )
 
+CORE_DEPS = [
+    "//src/common",
+    "@score_fault_lib_crates//:rust_kvs",
+    "@score_fault_lib_crates//:serde_json",
+    "@score_fault_lib_crates//:thiserror",
+    "@score_fault_lib_crates//:tracing",
+]
+
+rust_library(
+    name = "dfm_lib_core",
+    srcs = [":dfm_lib_srcs"],
+    crate_name = "dfm_lib",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = CORE_DEPS,
+)
+
+rust_library(
+    name = "dfm_lib_reporting_native",
+    srcs = [":dfm_lib_srcs"],
+    crate_features = ["iceoryx2-reporting"],
+    crate_name = "dfm_lib",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = CORE_DEPS + ["//src/fault_transport_iceoryx2:dfm"],
+)
+
+rust_library(
+    name = "dfm_lib_query_native",
+    srcs = [":dfm_lib_srcs"],
+    crate_features = ["iceoryx2-query"],
+    crate_name = "dfm_lib",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = CORE_DEPS + ["//src/fault_transport_iceoryx2:query"],
+)
+
 rust_library(
     name = "dfm_lib",
     srcs = [":dfm_lib_srcs"],
@@ -25,15 +62,17 @@ rust_library(
     crate_name = "dfm_lib",
     edition = "2024",
     visibility = ["//visibility:public"],
-    deps = [
-        "//src/common",
-        "//src/fault_transport_iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
-        "@score_fault_lib_crates//:rust_kvs",
-        "@score_fault_lib_crates//:serde_json",
-        "@score_fault_lib_crates//:thiserror",
-        "@score_fault_lib_crates//:tracing",
+    deps = CORE_DEPS + ["//src/fault_transport_iceoryx2:dfm_query"],
+)
+
+rust_test(
+    name = "core_tests",
+    srcs = [":dfm_lib_srcs"],
+    edition = "2024",
+    visibility = ["//tests/transport_matrix:__pkg__"],
+    deps = CORE_DEPS + [
+        "@score_fault_lib_crates//:mockall",
+        "@score_fault_lib_crates//:serial_test",
     ],
 )
 
@@ -45,17 +84,11 @@ rust_test(
         "iceoryx2-query",
     ],
     edition = "2024",
-    deps = [
-        "//src/common",
-        "//src/fault_transport_iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
+    tags = ["exclusive"],
+    deps = CORE_DEPS + [
+        "//src/fault_transport_iceoryx2:dfm_query",
         "@score_fault_lib_crates//:mockall",
-        "@score_fault_lib_crates//:rust_kvs",
-        "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:serial_test",
-        "@score_fault_lib_crates//:thiserror",
-        "@score_fault_lib_crates//:tracing",
     ],
 )
 

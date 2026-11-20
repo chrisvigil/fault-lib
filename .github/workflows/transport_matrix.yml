@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Contributors to Eclipse OpenSOVD (see CONTRIBUTORS)
+name: Transport isolation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        command:
+          - cargo build --locked --workspace
+          - cargo test --locked --workspace --all-targets
+          - cargo test --locked -p common
+          - cargo test --locked -p fault_lib --no-default-features --all-targets
+          - cargo test --locked -p dfm_lib --no-default-features --all-targets
+          - cargo test --locked -p integration_tests --no-default-features --lib
+          - cargo test --locked -p dfm_lib --no-default-features --features iceoryx2-reporting --all-targets
+          - cargo test --locked -p dfm_lib --no-default-features --features iceoryx2-query --all-targets
+          - cargo test --locked -p fault_transport_iceoryx2 --no-default-features --features query
+          - cargo check --locked --manifest-path tests/fixtures/custom_transport/Cargo.toml --all-targets
+          - python3 tools/check_transport_dependencies.py
+          - cargo test --locked --manifest-path tests/fixtures/custom_transport/Cargo.toml --features native-query
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install nightly-2025-07-14 --profile minimal
+      - name: Install native build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev
+      - name: Check transport selection
+        run: ${{ matrix.command }}

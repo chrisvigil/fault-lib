@@ -15,6 +15,24 @@ filegroup(
     srcs = glob(["src/**/*.rs"]),
 )
 
+CORE_DEPS = [
+    "//src/common",
+    "@score_fault_lib_crates//:serde",
+    "@score_fault_lib_crates//:serde_json",
+    "@score_fault_lib_crates//:sha2",
+    "@score_fault_lib_crates//:thiserror",
+    "@score_fault_lib_crates//:tracing",
+]
+
+rust_library(
+    name = "fault_lib_core",
+    srcs = [":fault_lib_srcs"],
+    crate_name = "fault_lib",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = CORE_DEPS,
+)
+
 rust_library(
     name = "fault_lib",
     srcs = [":fault_lib_srcs"],
@@ -22,20 +40,24 @@ rust_library(
     crate_name = "fault_lib",
     edition = "2024",
     visibility = ["//visibility:public"],
-    deps = [
-        "//src/common",
-        "//src/fault_transport_iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
-        "@score_fault_lib_crates//:serde",
-        "@score_fault_lib_crates//:serde_json",
-        "@score_fault_lib_crates//:sha2",
-        "@score_fault_lib_crates//:thiserror",
-        "@score_fault_lib_crates//:tracing",
-    ],
+    deps = CORE_DEPS + ["//src/fault_transport_iceoryx2:reporter"],
 )
 
 # Library variant with test utilities exposed (for example binaries).
+rust_test(
+    name = "core_tests",
+    srcs = [":fault_lib_srcs"],
+    data = glob(["tests/data/**"]),
+    edition = "2024",
+    env = {"CARGO_MANIFEST_DIR": "src/fault_lib"},
+    visibility = ["//tests/transport_matrix:__pkg__"],
+    deps = CORE_DEPS + [
+        "@score_fault_lib_crates//:mockall",
+        "@score_fault_lib_crates//:serial_test",
+        "@score_fault_lib_crates//:tracing-subscriber",
+    ],
+)
+
 rust_library(
     name = "fault_lib_testutils",
     srcs = [":fault_lib_srcs"],
@@ -45,17 +67,7 @@ rust_library(
     ],
     crate_name = "fault_lib",
     edition = "2024",
-    deps = [
-        "//src/common",
-        "//src/fault_transport_iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
-        "@score_fault_lib_crates//:serde",
-        "@score_fault_lib_crates//:serde_json",
-        "@score_fault_lib_crates//:sha2",
-        "@score_fault_lib_crates//:thiserror",
-        "@score_fault_lib_crates//:tracing",
-    ],
+    deps = CORE_DEPS + ["//src/fault_transport_iceoryx2:reporter"],
 )
 
 # IPC integration tests are guarded by `#[serial(ipc)]` from the serial_test
@@ -81,18 +93,10 @@ rust_test(
     env = {
         "CARGO_MANIFEST_DIR": "src/fault_lib",
     },
-    deps = [
-        "//src/common",
-        "//src/fault_transport_iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
+    deps = CORE_DEPS + [
+        "//src/fault_transport_iceoryx2:reporter",
         "@score_fault_lib_crates//:mockall",
-        "@score_fault_lib_crates//:serde",
-        "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:serial_test",
-        "@score_fault_lib_crates//:sha2",
-        "@score_fault_lib_crates//:thiserror",
-        "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:tracing-subscriber",
     ],
 )
@@ -105,8 +109,6 @@ rust_binary(
         ":fault_lib",
         "//src/common",
         "@score_fault_lib_crates//:clap",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:tracing-subscriber",
     ],
@@ -119,7 +121,6 @@ rust_binary(
     deps = [
         ":fault_lib_testutils",
         "//src/common",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:sha2",

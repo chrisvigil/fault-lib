@@ -45,6 +45,23 @@ rust_test(
 )
 
 rust_test(
+    name = "core_tests",
+    srcs = [":integration_srcs"],
+    edition = "2024",
+    visibility = ["//tests/transport_matrix:__pkg__"],
+    deps = [
+        "//src/common",
+        "//src/dfm_lib:dfm_lib_core",
+        "//src/fault_lib:fault_lib_core",
+        "@score_fault_lib_crates//:serde_json",
+        "@score_fault_lib_crates//:serial_test",
+        "@score_fault_lib_crates//:tempfile",
+        "@score_fault_lib_crates//:tracing",
+        "@score_fault_lib_crates//:tracing-subscriber",
+    ],
+)
+
+rust_test(
     name = "tests",
     srcs = [":integration_srcs"],
     crate_features = [
@@ -52,6 +69,7 @@ rust_test(
         "native-query",
     ],
     edition = "2024",
+    tags = ["exclusive"],
     deps = [
         "//src/common",
         "//src/dfm_lib",

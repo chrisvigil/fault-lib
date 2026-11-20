@@ -8,6 +8,47 @@ filegroup(
     srcs = glob(["src/**/*.rs"]),
 )
 
+NATIVE_DEPS = [
+    "//src/common",
+    "@score_fault_lib_crates//:iceoryx2",
+    "@score_fault_lib_crates//:iceoryx2-bb-container",
+    "@score_fault_lib_crates//:thiserror",
+    "@score_fault_lib_crates//:tracing",
+]
+
+[
+    rust_library(
+        name = name,
+        srcs = [":sources"],
+        crate_features = features,
+        crate_name = "fault_transport_iceoryx2",
+        edition = "2024",
+        visibility = ["//visibility:public"],
+        deps = NATIVE_DEPS,
+    )
+    for name, features in [
+        (
+            "reporter",
+            ["reporter"],
+        ),
+        (
+            "dfm",
+            ["dfm"],
+        ),
+        (
+            "query",
+            ["query"],
+        ),
+        (
+            "dfm_query",
+            [
+                "dfm",
+                "query",
+            ],
+        ),
+    ]
+]
+
 rust_library(
     name = "fault_transport_iceoryx2",
     srcs = [":sources"],
