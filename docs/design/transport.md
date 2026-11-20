@@ -17,7 +17,7 @@ adapter. Platform integration uses worker-thread factories on both sides:
 
 ```rust,ignore
 let dfm = DiagnosticFaultManager::try_with_protocol_transport(
-    storage, registry, cycle_provider, false,
+    storage, registry, cycle_provider, None,
     move || platform.create_dfm_endpoint(),
 )?;
 let api = FaultApi::try_new_with_transport(
@@ -26,7 +26,8 @@ let api = FaultApi::try_new_with_transport(
 )?;
 ```
 
-The reporter endpoint implements `fault_lib::transport::ReporterTransport`:
+The reporter endpoint implements `common::transport::ReporterTransport`
+(also re-exported at `fault_lib::transport::ReporterTransport`):
 
 - `publish_event`: attempt a non-blocking send of a `DiagnosticEvent`;
 - `verify_catalog`: verify an explicit `CatalogVerificationRequest` within the
@@ -97,50 +98,66 @@ compatibility decision; adapters must not silently invent stronger behavior.
 
 ## Native iceoryx2 adapter and migration
 
-`FaultApi::try_new` and the default `DiagnosticFaultManager` constructors select
-the native paired adapters. Deployment namespaces can use matching
+With default features, `FaultApi::try_new` and the native
+`DiagnosticFaultManager` constructors select the native paired adapters.
+Implementations, DTOs, service names and raw query I/O live in
+`fault_transport_iceoryx2`, which depends on `common`, never on either facade.
+Deployment namespaces can use matching
 `Iceoryx2ReporterTransport::with_service_names` and
 `Iceoryx2Transport::with_service_names` factories.
 
 | Purpose | Default service | Pattern |
 |---|---|---|
-| Fault/condition events | `dfm/event` | publish-subscribe |
-| Catalog verification | `dfm/catalog/v2` | request-response |
-| Condition notifications | `dfm/enabling_condition/notification` | publish-subscribe |
-| Legacy catalog reply | `dfm/event/hash/response` | boolean broadcast |
-| External query/clear | `dfm/query` | independent request-response |
+| Fault/condition events | `dfm/native/v3/event` | publish-subscribe |
+| Catalog verification | `dfm/native/v3/catalog` | request-response |
+| Condition notifications | `dfm/native/v3/enabling_condition/notification` | publish-subscribe |
+| Legacy hash operation | `dfm/native/v3/event/hash/response` | boolean broadcast |
+| External query/clear | `dfm/native/v3/query` | independent request-response |
 
 Catalog requests carry attempt ID, catalog ID and digest. Native active-request
 handles route results to clients; replies also echo the attempt ID. Dropping an
 expired pending request prevents its response from satisfying a later attempt.
 Reporters never fall back to legacy boolean broadcasts.
 
-The updated default DFM accepts both legacy hash events and v2 requests. A new
-reporter cannot initialize against an old DFM that only implements the boolean
-broadcast. Upgrade DFM first, then reporters, or deploy coordinated versions.
+Native payload identities have changed. Deploy coordinated reporter/DFM upgrades
+and upgrade native query clients too. Old native names and layouts are not
+compatible; there is no fallback or dual-stack compatibility claim. Equal layout
+sizes alone would not establish iceoryx2 type compatibility. Catalog JSON/digests
+and persistence keys are unchanged.
 
 The old `with_transport` and `run_dfm_loop` APIs intentionally retain the legacy
 protocol. New integrations, including custom native-adapter factories, must use
-`try_with_protocol_transport` / `run_protocol_dfm_loop` to poll v2 catalogs.
+`try_with_protocol_transport` / `run_protocol_dfm_loop` to poll catalog requests.
 
 ## Query/clear is separate
 
-`DfmQueryApi` remains the consumer interface, with `DirectDfmQuery` for in-process
-access and `Iceoryx2DfmQuery` for native IPC. The DFM query extension is still
-concrete iceoryx2. Selecting a custom reporter transport does not select a query
-transport. Use `enable_query_server = false` to avoid starting that service.
+`DfmQueryApi`, `DirectDfmQuery` and `query_api()` are always available.
+`DfmQueryService` is a worker-owned, transport-neutral polling service.
+Platform constructors take `Option<QueryServiceFactory<S>>`, not a bool.
+The factory receives a `SovdFaultManager` sharing the processor's storage and
+registry; its result is used and dropped on the worker and need not be `Send`.
+`None` disables external query I/O, not direct queries.
 
-## Follow-up dependency isolation
+With `dfm_lib/iceoryx2-query`, use
+`Some(query_service::native_query_service_factory())` with **any** reporting
+transport. `Iceoryx2DfmQuery` implements the remote client API. Query conversion
+remains intentionally lossy: 64/128-byte text fields, eight metadata pairs,
+64 faults per response, and omitted SOVD fields. Reporting conversion never
+truncates and rejects malformed UTF-8 as a permanent `BadDescriptor` error.
 
-This milestone adds a supported protocol seam, not a fully middleware-free
-dependency graph. `common` still owns bounded iceoryx2 containers, service names,
-wire DTOs and `ZeroCopySend` derives. Neither endpoint trait requires middleware
-resource types or `ZeroCopySend` bounds, but payload types retain these existing
-constraints. Cargo and Bazel still include native dependencies.
+## Build-time dependency isolation
 
-A separately reviewed migration will separate domain/protocol types from wire
-DTOs and allow single-backend builds, with query transport gated independently.
-S-CORE communication and uProtocol-over-iceoryx2 can implement these same endpoint
-semantics; neither is mandatory or implemented here. A uProtocol adapter needs
-its own schema/addressing mapping and is not wire-compatible with native events
-merely because both use iceoryx2 underneath.
+`common` is always middleware-free. Its bounded strings/vectors use private safe
+arrayvec storage, with byte/element limits preserved. The endpoint traits have one
+owner, `common::transport`; both facades re-export them.
+
+- `fault_lib`: default `iceoryx2`; disable defaults for custom reporting.
+- `dfm_lib`: default `iceoryx2-reporting` and `iceoryx2-query`, independently selectable.
+- Adapter: no defaults; independent `reporter`, `dfm`, `query` features.
+- Bazel: `fault_lib_core`, `dfm_lib_core`, `dfm_lib_reporting_native`,
+  `dfm_lib_query_native` and matching adapter targets have real dependency lists.
+
+The standalone consumer and graph tests prove native-free builds without relying
+on workspace feature unification. See [migration examples](milestone-b-migration.md).
+S-CORE and uProtocol implementations, runtime multi-backend selection and stronger
+delivery guarantees remain out of scope.

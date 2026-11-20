@@ -169,6 +169,59 @@ mod tests {
 
     #[test]
     #[serial_test::serial(ipc)]
+    fn v3_catalog_never_falls_back_to_old_namespace() {
+        assert_eq!(DFM_CATALOG_SERVICE_NAME, "dfm/native/v3/catalog");
+        let prefix = crate::unique_ipc_service_name("namespace_isolation");
+        let old_catalog = format!("{prefix}/dfm/catalog/v2");
+        let v3_catalog = format!("{prefix}/{DFM_CATALOG_SERVICE_NAME}");
+        let (ready, started) = mpsc::sync_channel(1);
+        let (stop, stopped) = mpsc::channel();
+        let old_server = std::thread::spawn(move || {
+            let node = NodeBuilder::new().create::<ServiceType>().unwrap();
+            // Even a server speaking the new schema on the OLD name cannot
+            // verify this reporter. Namespace isolation does not rely on layout.
+            let service = node.service_builder(&ServiceName::new(&old_catalog).unwrap())
+                .request_response::<WireCatalogVerificationRequest, WireCatalogVerificationResponse>()
+                .open_or_create().unwrap();
+            let server = service.server_builder().create().unwrap();
+            ready.send(()).unwrap();
+            let mut received = 0u32;
+            while stopped.try_recv().is_err() {
+                while let Some(request) = server.receive().unwrap() {
+                    received = received.saturating_add(1);
+                    request
+                        .send_copy(WireCatalogVerificationResponse {
+                            request_id: request.payload().request_id,
+                            matches: true,
+                        })
+                        .unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            received
+        });
+        started.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut reporter = Iceoryx2ReporterTransport::with_service_names(
+            &format!("{prefix}/{DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME}"),
+            &v3_catalog,
+            &format!("{prefix}/{ENABLING_CONDITION_NOTIFICATION_SERVICE_NAME}"),
+        )
+        .unwrap();
+        let result = reporter.verify_catalog(
+            CatalogVerificationRequest {
+                request_id: 1,
+                catalog_id: common::types::to_static_long_string("known").unwrap(),
+                hash: common::types::Sha256Vec::new(),
+            },
+            Duration::from_millis(50),
+        );
+        stop.send(()).unwrap();
+        assert_eq!(old_server.join().unwrap(), 0);
+        assert_eq!(result, Err(SinkError::Timeout));
+    }
+
+    #[test]
+    #[serial_test::serial(ipc)]
     fn event_saturation_does_not_block_worker_sends() {
         let prefix = crate::unique_ipc_service_name("event_saturation");
         let event_name = format!("{prefix}/event");

@@ -27,6 +27,7 @@ fault-lib/
 │   ├── common/          # Shared types: FaultId, FaultRecord, FaultCatalog, debounce …
 │   ├── fault_lib/       # Reporter-side API (fault reporting, enabling conditions)
 │   ├── dfm_lib/         # Diagnostic Fault Manager (processing, SOVD, KVS storage)
+│   ├── fault_transport_iceoryx2/ # Optional native DTOs, codecs and endpoints
 │   └── xtask/           # Developer automation (cargo xtask …)
 ├── tests/
 │   └── integration/     # Integration tests (fault-lib ↔ DFM end-to-end)
@@ -50,6 +51,7 @@ fault-lib/
 | `common` | Foundational types shared by reporters and DFM: `FaultId`, `FaultRecord`, `FaultCatalog`, `DebounceMode`, compliance tags, IPC timestamps. |
 | `fault_lib` | **Reporter-side API.** Applications use `Reporter` to publish fault records to DFM via iceoryx2 IPC. Includes enabling-condition guards and builder-pattern catalog configuration. |
 | `dfm_lib` | **Diagnostic Fault Manager.** Receives records via `FaultRecordProcessor`, manages lifecycle state, persists to KVS (`KvsSovdFaultStateStorage`), and exposes faults through `SovdFaultManager`. |
+| `fault_transport_iceoryx2` | Optional native reporting/query adapters; wire types and resources never enter the neutral core. |
 | `xtask` | Developer automation tasks (e.g., code generation helpers). |
 
 ---
@@ -74,6 +76,26 @@ bazel build //src/...
 ```
 
 ### 3️⃣ Run Examples
+
+Native reporting remains the default. For custom reporting, disable defaults on
+**both** `fault_lib` and `dfm_lib`; select `dfm_lib/iceoryx2-query` independently
+when needed. See the [transport guide](docs/design/transport.md) and
+[breaking-change migration](docs/design/milestone-b-migration.md).
+
+```sh
+# Native-free lifecycle and paired-endpoint tests
+cargo test --locked -p integration_tests --no-default-features --lib
+python3 tools/check_transport_dependencies.py
+
+# Custom reporting + native query, without native reporting
+cargo test --locked --manifest-path tests/fixtures/custom_transport/Cargo.toml --features native-query
+
+# Actual Bazel core/native variants and dependency graph checks
+bazel test //tests/transport_matrix/...
+```
+
+Native peers must upgrade together to `dfm/native/v3/*`; old service layouts/names
+are not wire-compatible. Catalog hashes and stored fault keys remain unchanged.
 
 Start the Diagnostic Fault Manager (DFM):
 
@@ -180,6 +202,8 @@ bazel test //:copyright.check
 | Document | Description |
 |----------|-------------|
 | [Design](docs/design/design.md) | Architecture and design decisions |
+| [Transport integration](docs/design/transport.md) | Endpoint ownership, features and delivery guarantees |
+| [Milestone B migration](docs/design/milestone-b-migration.md) | Source-breaking containers, query factories and native wire upgrade |
 
 To run a live preview of the documentation locally:
 
