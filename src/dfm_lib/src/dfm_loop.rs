@@ -10,16 +10,7 @@
  * https://www.apache.org/licenses/LICENSE-2.0
  */
 
-//! IPC communication layer between reporter applications and the DFM.
-//!
-//! [`Iceoryx2Transport`] is the default [`DfmTransport`](crate::transport::DfmTransport)
-//! implementation that uses iceoryx2 zero-copy shared memory for:
-//! - **Diagnostic events** — fault reports, hash checks, enabling-condition
-//!   registrations/status changes.
-//! - **Hash-check responses** — sent back to reporters after catalog
-//!   verification.
-//! - **Enabling-condition notifications** — broadcast to all `FaultLib`
-//!   instances when a condition status changes.
+//! Middleware-neutral communication loop between reporter applications and the DFM.
 //!
 //! The generic [`run_dfm_loop`] function drives the DFM event loop using
 //! any `DfmTransport` implementation, enabling alternative transports
@@ -41,23 +32,21 @@ use tracing::info;
 use crate::{
     enabling_condition_registry::EnablingConditionRegistry,
     fault_record_processor::FaultRecordProcessor,
-    query_server::DfmQueryServer,
+    query_service::DfmQueryService,
     sovd_fault_storage::SovdFaultStateStorage,
     transport::{DfmProtocolTransport, DfmTransport},
 };
 
-/// Default DFM cycle time used by [`Iceoryx2Transport`].
+/// Default DFM cycle time.
 pub const DEFAULT_DFM_CYCLE_TIME: Duration = Duration::from_millis(10);
-
-pub use fault_transport_iceoryx2::{Iceoryx2Transport, TransportInitError};
 
 /// Optional extensions for the DFM event loop.
 ///
 /// Groups optional services to avoid growing `run_dfm_loop`'s parameter list
 /// each time a new capability is added.
-pub struct DfmLoopExtensions<'a, S: SovdFaultStateStorage> {
+pub struct DfmLoopExtensions<'a> {
     /// Query server for handling external SOVD query/clear requests.
-    pub query_server: Option<&'a DfmQueryServer<S>>,
+    pub query_server: Option<&'a dyn DfmQueryService>,
 }
 
 /// Run the DFM event loop using a generic [`DfmTransport`].
@@ -80,7 +69,7 @@ pub fn run_dfm_loop<T: DfmTransport, S: SovdFaultStateStorage>(
     >,
     cycle_tracker: &Arc<std::sync::RwLock<crate::operation_cycle::OperationCycleTracker>>,
     cycle_time: Duration,
-    extensions: &DfmLoopExtensions<'_, S>,
+    extensions: &DfmLoopExtensions<'_>,
 ) {
     run_dfm_loop_with_catalogs(
         transport,
@@ -108,7 +97,7 @@ pub fn run_protocol_dfm_loop<T: DfmProtocolTransport, S: SovdFaultStateStorage>(
     >,
     cycle_tracker: &Arc<std::sync::RwLock<crate::operation_cycle::OperationCycleTracker>>,
     cycle_time: Duration,
-    extensions: &DfmLoopExtensions<'_, S>,
+    extensions: &DfmLoopExtensions<'_>,
 ) {
     run_dfm_loop_with_catalogs(
         transport,
@@ -138,7 +127,7 @@ fn run_dfm_loop_with_catalogs<T: DfmTransport, S: SovdFaultStateStorage>(
     >,
     cycle_tracker: &Arc<std::sync::RwLock<crate::operation_cycle::OperationCycleTracker>>,
     cycle_time: Duration,
-    extensions: &DfmLoopExtensions<'_, S>,
+    extensions: &DfmLoopExtensions<'_>,
     poll_catalogs: impl Fn(&T, &FaultRecordProcessor<S>) -> Result<(), SinkError>,
 ) {
     info!("DFM transport listening...");
@@ -256,6 +245,7 @@ fn run_dfm_loop_with_catalogs<T: DfmTransport, S: SovdFaultStateStorage>(
     clippy::match_wild_err_arm
 )]
 mod tests {
+    use crate::Iceoryx2Transport;
     use fault_transport_iceoryx2::{
         codec::encode_event,
         service_names::ServiceType,

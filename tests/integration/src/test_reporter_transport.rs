@@ -198,7 +198,7 @@ fn paired_memory_endpoints_drive_real_reporter_dfm_and_condition_callbacks() {
         storage,
         registry,
         None,
-        false,
+        None,
         move || {
             Ok(MemoryDfm {
                 events: std::sync::Mutex::new(event_rx),

@@ -43,11 +43,13 @@ pub mod enabling_condition_registry;
 pub mod fault_catalog_registry;
 pub(crate) mod fault_lib_communicator;
 pub mod fault_record_processor;
+mod native;
 pub mod operation_cycle;
 pub mod query_api;
 pub(crate) mod query_conversion;
 pub mod query_ipc;
 pub(crate) mod query_server;
+pub mod query_service;
 pub mod sovd_fault_manager;
 pub mod sovd_fault_storage;
 pub mod transport;
@@ -56,9 +58,8 @@ pub mod transport;
 pub use aging_manager::{AgingManager, AgingState};
 pub use diagnostic_fault_manager::DfmInitError;
 pub use enabling_condition_registry::EnablingConditionRegistry;
-pub use fault_lib_communicator::{
-    DfmLoopExtensions, Iceoryx2Transport, TransportInitError, run_dfm_loop, run_protocol_dfm_loop,
-};
+pub use fault_lib_communicator::{DfmLoopExtensions, run_dfm_loop, run_protocol_dfm_loop};
+pub use fault_transport_iceoryx2::{Iceoryx2Transport, TransportInitError};
 pub use operation_cycle::{
     CycleEventType, CycleSource, ManualCycleProvider, OperationCycleEvent, OperationCycleProvider,
     OperationCycleTracker,
@@ -69,3 +70,5 @@ pub use transport::{DfmProtocolTransport, DfmTransport};
 
 #[cfg(test)]
 mod dfm_test_utils;
+#[cfg(test)]
+mod query_service_tests;

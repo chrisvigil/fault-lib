@@ -153,7 +153,7 @@ fn start_dfm_with_faults(
     faults: &[(FaultId, LifecycleStage)],
     entity: &str,
 ) -> (
-    DiagnosticFaultManager<KvsSovdFaultStateStorage>,
+    DiagnosticFaultManager<KvsSovdFaultStateStorage, dfm_lib::Iceoryx2Transport>,
     tempfile::TempDir,
 ) {
     let dir = tempfile::TempDir::new().expect("temp dir");

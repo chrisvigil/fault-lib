@@ -45,6 +45,14 @@ pub struct DfmQueryServer<S: SovdFaultStateStorage> {
     sovd_manager: SovdFaultManager<S>,
 }
 
+impl<S: SovdFaultStateStorage + 'static> crate::query_service::DfmQueryService
+    for DfmQueryServer<S>
+{
+    fn poll(&self) -> Result<(), SinkError> {
+        Self::poll(self)
+    }
+}
+
 impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
     /// Create a new native query server on its owning worker thread.
     ///

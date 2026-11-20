@@ -20,7 +20,7 @@
 //!
 //! The DFM is generic over both the storage backend
 //! ([`SovdFaultStateStorage`]) and the IPC transport ([`DfmTransport`]).
-//! The default transport is [`Iceoryx2Transport`] (iceoryx2 shared memory).
+//! Native convenience constructors are supplied by the optional adapter integration.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -35,12 +35,11 @@ use crate::{
     enabling_condition_registry::EnablingConditionRegistry,
     fault_catalog_registry::FaultCatalogRegistry,
     fault_lib_communicator::{
-        DEFAULT_DFM_CYCLE_TIME, DfmLoopExtensions, Iceoryx2Transport, run_dfm_loop,
-        run_protocol_dfm_loop,
+        DEFAULT_DFM_CYCLE_TIME, DfmLoopExtensions, run_dfm_loop, run_protocol_dfm_loop,
     },
     fault_record_processor::FaultRecordProcessor,
     operation_cycle::{OperationCycleProvider, OperationCycleTracker},
-    query_server::DfmQueryServer,
+    query_service::QueryServiceFactory,
     sovd_fault_manager::SovdFaultManager,
     sovd_fault_storage::SovdFaultStateStorage,
     transport::{DfmProtocolTransport, DfmTransport},
@@ -66,17 +65,15 @@ type DfmLoop<S, T> = fn(
     Option<&Arc<Mutex<Box<dyn OperationCycleProvider>>>>,
     &Arc<RwLock<OperationCycleTracker>>,
     core::time::Duration,
-    &DfmLoopExtensions<'_, S>,
+    &DfmLoopExtensions<'_>,
 );
 
 /// Central DFM orchestrator, generic over storage `S` and transport `T`.
 ///
-/// By default (via [`new`](DiagnosticFaultManager::new) and
-/// [`with_cycle_provider`](DiagnosticFaultManager::with_cycle_provider)),
-/// the transport is [`Iceoryx2Transport`]. Use
-/// [`with_transport`](DiagnosticFaultManager::with_transport) to inject
-/// a custom [`DfmTransport`] implementation.
-pub struct DiagnosticFaultManager<S: SovdFaultStateStorage, T: DfmTransport = Iceoryx2Transport> {
+/// Use [`with_transport`](DiagnosticFaultManager::with_transport) to inject
+/// a custom [`DfmTransport`] implementation. Native constructors infer their type
+/// when native reporting is enabled.
+pub struct DiagnosticFaultManager<S: SovdFaultStateStorage, T: DfmTransport> {
     shutdown: Arc<AtomicBool>,
     fault_lib_receiver_thread: Option<JoinHandle<()>>,
     storage: Arc<S>,
@@ -86,60 +83,6 @@ pub struct DiagnosticFaultManager<S: SovdFaultStateStorage, T: DfmTransport = Ic
     _transport: core::marker::PhantomData<T>,
 }
 
-impl<S: SovdFaultStateStorage + 'static> DiagnosticFaultManager<S, Iceoryx2Transport> {
-    /// Create a new `DiagnosticFaultManager` with default iceoryx2 transport.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the receiver thread cannot be spawned. This is a system-level
-    /// failure that indicates a fundamentally broken environment.
-    #[allow(clippy::expect_used)]
-    #[tracing::instrument(skip(storage, registry))]
-    pub fn new(storage: S, registry: FaultCatalogRegistry) -> Self {
-        Self::with_cycle_provider(storage, registry, None)
-    }
-
-    /// Create a DFM with an explicit [`OperationCycleProvider`] and default
-    /// iceoryx2 transport.
-    ///
-    /// When a provider is set, each DFM iteration polls it for new events
-    /// and feeds them into the shared [`OperationCycleTracker`]. This is the
-    /// preferred way to integrate external lifecycle signals (ECU, HPC, etc.).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the receiver thread cannot be spawned.
-    #[allow(clippy::expect_used)]
-    pub fn with_cycle_provider(
-        storage: S,
-        registry: FaultCatalogRegistry,
-        provider: Option<Box<dyn OperationCycleProvider>>,
-    ) -> Self {
-        Self::try_with_protocol_transport(storage, registry, provider, false, || {
-            Iceoryx2Transport::try_new()
-                .map_err(|e| common::sink_error::SinkError::Other(e.to_string().into()))
-        })
-        .expect("DFM initialization failed")
-    }
-
-    /// Create a DFM with query server enabled for external IPC access.
-    ///
-    /// When enabled, the DFM loop polls for native query requests and responds
-    /// via the versioned native request-response service.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the receiver thread cannot be spawned.
-    #[allow(clippy::expect_used)]
-    pub fn with_query_server(storage: S, registry: FaultCatalogRegistry) -> Self {
-        Self::try_with_protocol_transport(storage, registry, None, true, || {
-            Iceoryx2Transport::try_new()
-                .map_err(|e| common::sink_error::SinkError::Other(e.to_string().into()))
-        })
-        .expect("DFM initialization failed")
-    }
-}
-
 impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager<S, T> {
     /// Create a DFM with a custom [`DfmTransport`] implementation.
     ///
@@ -147,9 +90,8 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
     /// transport (some transports, e.g. iceoryx2, must be created on the
     /// thread that will use them).
     ///
-    /// When `enable_query_server` is `true`, a [`DfmQueryServer`] is created
-    /// on a separate iceoryx2 node inside the worker thread and polled each
-    /// event-loop iteration.
+    /// The optional query factory runs on that worker after transport setup.
+    /// `None` disables external query I/O, not the direct query API.
     ///
     /// # Panics
     ///
@@ -159,14 +101,14 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
         storage: S,
         registry: FaultCatalogRegistry,
         provider: Option<Box<dyn OperationCycleProvider>>,
-        enable_query_server: bool,
+        query_service_factory: Option<QueryServiceFactory<S>>,
         transport_factory: impl FnOnce() -> T + Send + 'static,
     ) -> Self {
         Self::spawn(
             storage,
             registry,
             provider,
-            enable_query_server,
+            query_service_factory,
             move || Ok(transport_factory()),
             run_dfm_loop::<T, S>,
         )
@@ -177,7 +119,7 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
         storage: S,
         registry: FaultCatalogRegistry,
         provider: Option<Box<dyn OperationCycleProvider>>,
-        enable_query_server: bool,
+        query_service_factory: Option<QueryServiceFactory<S>>,
         transport_factory: impl FnOnce() -> Result<T, common::sink_error::SinkError> + Send + 'static,
         run_loop: DfmLoop<S, T>,
     ) -> Result<Self, DfmInitError> {
@@ -212,21 +154,19 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
                     }
                 };
 
-                let query_server = if enable_query_server {
+                let query_server = query_service_factory.and_then(|factory| {
                     let sovd = SovdFaultManager::new(worker_storage, worker_registry);
-                    match DfmQueryServer::new(sovd) {
+                    match factory(sovd) {
                         Ok(server) => Some(server),
                         Err(e) => {
                             error!("Failed to create query server, query/clear disabled: {e}");
                             None
                         }
                     }
-                } else {
-                    None
-                };
+                });
 
                 let extensions = DfmLoopExtensions {
-                    query_server: query_server.as_ref(),
+                    query_server: query_server.as_deref(),
                 };
 
                 if init_tx.send(Ok(())).is_err() {
@@ -303,8 +243,8 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
 impl<S: SovdFaultStateStorage + 'static, T: DfmProtocolTransport> DiagnosticFaultManager<S, T> {
     /// Create a DFM using the paired protocol. The factory runs on the receiver
     /// thread; its failure is returned before a manager handle is exposed.
-    /// Legacy `with_transport` remains available but does not poll v2 catalogs.
-    /// Query transport is independently selected by `enable_query_server`.
+    /// Legacy `with_transport` remains available but does not poll catalog requests.
+    /// Query I/O is independently selected by `query_service_factory`.
     ///
     /// # Errors
     /// Returns [`DfmInitError`] on factory failure, spawn failure or startup timeout.
@@ -312,14 +252,14 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmProtocolTransport> DiagnosticFaul
         storage: S,
         registry: FaultCatalogRegistry,
         provider: Option<Box<dyn OperationCycleProvider>>,
-        enable_query_server: bool,
+        query_service_factory: Option<QueryServiceFactory<S>>,
         transport_factory: impl FnOnce() -> Result<T, common::sink_error::SinkError> + Send + 'static,
     ) -> Result<Self, DfmInitError> {
         Self::spawn(
             storage,
             registry,
             provider,
-            enable_query_server,
+            query_service_factory,
             transport_factory,
             run_protocol_dfm_loop::<T, S>,
         )
@@ -360,6 +300,7 @@ impl<S: SovdFaultStateStorage, T: DfmTransport> Drop for DiagnosticFaultManager<
 #[cfg(not(miri))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use crate::Iceoryx2Transport;
     use serial_test::serial;
 
     use super::*;
@@ -381,7 +322,7 @@ mod tests {
             InMemoryStorage::new(),
             owned_registry(),
             None,
-            false,
+            None,
             move || {
                 assert_ne!(std::thread::current().id(), parent);
                 Err(common::sink_error::SinkError::TransportDown)
