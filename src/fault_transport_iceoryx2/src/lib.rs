@@ -17,7 +17,7 @@ mod dfm;
 #[cfg(feature = "dfm")]
 pub use dfm::{Iceoryx2Transport, TransportInitError};
 
-#[cfg(all(test, feature = "reporter"))]
+#[cfg(all(test, any(feature = "reporter", feature = "dfm")))]
 fn unique_ipc_service_name(prefix: &str) -> alloc::string::String {
     static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
     alloc::format!(

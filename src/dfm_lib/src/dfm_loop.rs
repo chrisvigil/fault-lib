@@ -245,18 +245,7 @@ fn run_dfm_loop_with_catalogs<T: DfmTransport, S: SovdFaultStateStorage>(
     clippy::match_wild_err_arm
 )]
 mod tests {
-    use crate::Iceoryx2Transport;
-    use fault_transport_iceoryx2::{
-        codec::encode_event,
-        service_names::ServiceType,
-        wire::{WireDiagnosticEvent, WireEnablingConditionNotification},
-    };
-    use iceoryx2::prelude::{NodeBuilder, ServiceName};
-    use std::{
-        sync::{Arc, atomic::AtomicU32},
-        thread,
-        time::Duration,
-    };
+    use std::{sync::Arc, thread, time::Duration};
 
     use common::{
         fault::{FaultId, LifecycleStage},
@@ -270,100 +259,12 @@ mod tests {
         fault_record_processor::FaultRecordProcessor, sovd_fault_storage::SovdFaultStateStorage,
     };
 
-    static TEST_COUNTER: AtomicU32 = AtomicU32::new(0);
-
-    struct TestServiceNames {
-        event: String,
-        ec_notification: String,
-    }
-    trait TestTransport {
-        fn with_test_services(names: &TestServiceNames) -> Self;
-    }
-    impl TestTransport for Iceoryx2Transport {
-        fn with_test_services(names: &TestServiceNames) -> Self {
-            Self::with_service_names(
-                &names.event,
-                &format!("{}/catalog", names.event),
-                &names.ec_notification,
-            )
-            .unwrap()
-        }
-    }
-
-    fn unique_service_names(prefix: &str) -> TestServiceNames {
-        let id = TEST_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let pid = std::process::id();
-        TestServiceNames {
-            event: format!("test/{prefix}/{pid}/{id}/event"),
-            ec_notification: format!("test/{prefix}/{pid}/{id}/ec"),
-        }
-    }
-
-    /// Send an event to the communicator via a publisher on the same service name.
-    fn send_event(svc_name: &str, event: &DiagnosticEvent) {
-        let node = NodeBuilder::new().create::<ServiceType>().expect("node");
-        let svc = ServiceName::new(svc_name).expect("svc name");
-        let service = node
-            .service_builder(&svc)
-            .publish_subscribe::<WireDiagnosticEvent>()
-            .open_or_create()
-            .expect("event service");
-        let publisher = service.publisher_builder().create().expect("publisher");
-        // Allow iceoryx2 discovery to complete before publishing
-        thread::sleep(Duration::from_millis(50));
-        let sample = publisher.loan_uninit().expect("loan");
-        let sample = sample.write_payload(encode_event(event).unwrap());
-        sample.send().expect("send");
-    }
-
     // ---------- Startup / Shutdown ----------
 
     #[test]
     #[serial(ipc)]
-    fn saturated_condition_subscriber_does_not_block_dfm() {
-        let names = unique_service_names("saturated_condition");
-        let node = NodeBuilder::new().create::<ServiceType>().unwrap();
-        let name = ServiceName::new(&names.ec_notification).unwrap();
-        let service = node
-            .service_builder(&name)
-            .publish_subscribe::<WireEnablingConditionNotification>()
-            .enable_safe_overflow(false)
-            .subscriber_max_buffer_size(1)
-            .open_or_create()
-            .unwrap();
-        let subscriber = service
-            .subscriber_builder()
-            .buffer_size(1)
-            .create()
-            .unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let worker = thread::spawn(move || {
-            let transport = Iceoryx2Transport::with_test_services(&names);
-            let notification = EnablingConditionNotification {
-                id: to_static_short_string("condition").unwrap(),
-                status: common::enabling_condition::EnablingConditionStatus::Active,
-            };
-            transport
-                .publish_ec_notification(notification.clone())
-                .unwrap();
-            transport.publish_ec_notification(notification).unwrap();
-            tx.send(()).unwrap();
-        });
-        let completed = rx.recv_timeout(Duration::from_millis(300));
-        // Release a blocked old implementation before asserting, so RED cannot hang.
-        while subscriber.receive().unwrap().is_some() {}
-        worker.join().unwrap();
-        assert!(
-            completed.is_ok(),
-            "condition broadcasting blocked on a full subscriber"
-        );
-    }
-
-    #[test]
-    #[serial(ipc)]
     fn communicator_starts_and_shuts_down() {
-        let names = unique_service_names("start_stop");
-        let transport = Iceoryx2Transport::with_test_services(&names);
+        let (transport, _events) = InMemoryTransport::new();
         let storage = Arc::new(InMemoryStorage::new());
         let registry = make_registry();
         let cycle_tracker = make_cycle_tracker();
@@ -407,8 +308,7 @@ mod tests {
     #[test]
     #[serial(ipc)]
     fn communicator_processes_fault_event() {
-        let names = unique_service_names("fault_event");
-        let transport = Iceoryx2Transport::with_test_services(&names);
+        let (transport, events) = InMemoryTransport::new();
         let storage = Arc::new(InMemoryStorage::new());
         let registry = make_registry();
         let cycle_tracker = make_cycle_tracker();
@@ -439,7 +339,7 @@ mod tests {
         let path = LongString::try_from("test_entity").unwrap();
         let record = make_record(FaultId::Numeric(42), LifecycleStage::Failed);
         let event = DiagnosticEvent::Fault((path, record));
-        send_event(&names.event, &event);
+        events.send(event).unwrap();
 
         // Wait for processing
         thread::sleep(Duration::from_millis(200));
@@ -470,8 +370,7 @@ mod tests {
     #[test]
     #[serial(ipc)]
     fn communicator_handles_ec_registration() {
-        let names = unique_service_names("ec_reg");
-        let transport = Iceoryx2Transport::with_test_services(&names);
+        let (transport, events) = InMemoryTransport::new();
         let storage = Arc::new(InMemoryStorage::new());
         let registry = make_registry();
         let cycle_tracker = make_cycle_tracker();
@@ -502,7 +401,7 @@ mod tests {
         // Send EC registration event
         let entity = to_static_short_string("engine.running").unwrap();
         let event = DiagnosticEvent::EnablingConditionRegister(entity);
-        send_event(&names.event, &event);
+        events.send(event).unwrap();
 
         thread::sleep(Duration::from_millis(100));
         shutdown.store(true, Ordering::Release);
@@ -522,8 +421,7 @@ mod tests {
     #[test]
     #[serial(ipc)]
     fn communicator_exits_immediately_on_shutdown() {
-        let names = unique_service_names("immediate_stop");
-        let transport = Iceoryx2Transport::with_test_services(&names);
+        let (transport, _events) = InMemoryTransport::new();
         let storage = Arc::new(InMemoryStorage::new());
         let registry = make_registry();
         let cycle_tracker = make_cycle_tracker();
@@ -564,8 +462,7 @@ mod tests {
     #[test]
     #[serial(ipc)]
     fn communicator_processes_multiple_events() {
-        let names = unique_service_names("multi_event");
-        let transport = Iceoryx2Transport::with_test_services(&names);
+        let (transport, events) = InMemoryTransport::new();
         let storage = Arc::new(InMemoryStorage::new());
         let registry = make_text_registry();
         let cycle_tracker = make_cycle_tracker();
@@ -601,8 +498,12 @@ mod tests {
             FaultId::Text(to_static_short_string("fault_b").unwrap()),
             LifecycleStage::Passed,
         );
-        send_event(&names.event, &DiagnosticEvent::Fault((path, record_a)));
-        send_event(&names.event, &DiagnosticEvent::Fault((path, record_b)));
+        events
+            .send(DiagnosticEvent::Fault((path, record_a)))
+            .unwrap();
+        events
+            .send(DiagnosticEvent::Fault((path, record_b)))
+            .unwrap();
 
         thread::sleep(Duration::from_millis(200));
         shutdown.store(true, Ordering::Release);

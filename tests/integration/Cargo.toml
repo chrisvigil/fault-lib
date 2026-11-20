@@ -18,15 +18,31 @@ publish = false
 name = "integration_tests"
 path = "src/lib.rs"
 
+[features]
+default = ["native-reporting", "native-query"]
+native-reporting = ["fault_lib/iceoryx2", "dfm_lib/iceoryx2-reporting", "dep:fault_transport_iceoryx2", "fault_transport_iceoryx2/reporter", "fault_transport_iceoryx2/dfm"]
+native-query = ["dfm_lib/iceoryx2-query"]
+
+[dependencies]
+fault_transport_iceoryx2 = { path = "../../src/fault_transport_iceoryx2", default-features = false, optional = true }
+
 [lints]
 workspace = true
 
 [dev-dependencies]
 common = { path = "../../src/common" }
-dfm_lib = { path = "../../src/dfm_lib" }
-fault_lib = { path = "../../src/fault_lib" }
+dfm_lib = { path = "../../src/dfm_lib", default-features = false }
+fault_lib = { path = "../../src/fault_lib", default-features = false }
 tempfile = "3.20"
 tracing.workspace = true
 tracing-subscriber.workspace = true
 serial_test.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "native_reporter_transport"
+required-features = ["native-reporting"]
+
+[[test]]
+name = "native_catalog_transport"
+required-features = ["native-reporting"]

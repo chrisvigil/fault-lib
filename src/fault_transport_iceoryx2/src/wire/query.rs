@@ -98,6 +98,8 @@ pub struct IpcSovdFault {
 
 /// IPC-safe environment data: up to 8 key-value pairs.
 pub type IpcEnvData = StaticVec<(ShortString, ShortString), 8>;
+/// Native bounded response storage used by optional query bridges.
+pub type WireFaultVec = StaticVec<IpcSovdFault, MAX_FAULTS_PER_RESPONSE>;
 
 /// Response payload for `GetAllFaults`.
 #[derive(Debug, Clone, ZeroCopySend)]

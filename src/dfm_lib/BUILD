@@ -18,6 +18,10 @@ filegroup(
 rust_library(
     name = "dfm_lib",
     srcs = [":dfm_lib_srcs"],
+    crate_features = [
+        "iceoryx2-reporting",
+        "iceoryx2-query",
+    ],
     crate_name = "dfm_lib",
     edition = "2024",
     visibility = ["//visibility:public"],
@@ -36,6 +40,10 @@ rust_library(
 rust_test(
     name = "tests",
     srcs = [":dfm_lib_srcs"],
+    crate_features = [
+        "iceoryx2-reporting",
+        "iceoryx2-query",
+    ],
     edition = "2024",
     deps = [
         "//src/common",

@@ -43,11 +43,15 @@ pub mod enabling_condition_registry;
 pub mod fault_catalog_registry;
 pub(crate) mod fault_lib_communicator;
 pub mod fault_record_processor;
+#[cfg(feature = "iceoryx2-reporting")]
 mod native;
 pub mod operation_cycle;
 pub mod query_api;
+#[cfg(feature = "iceoryx2-query")]
 pub(crate) mod query_conversion;
+#[cfg(feature = "iceoryx2-query")]
 pub mod query_ipc;
+#[cfg(feature = "iceoryx2-query")]
 pub(crate) mod query_server;
 pub mod query_service;
 pub mod sovd_fault_manager;
@@ -59,12 +63,14 @@ pub use aging_manager::{AgingManager, AgingState};
 pub use diagnostic_fault_manager::DfmInitError;
 pub use enabling_condition_registry::EnablingConditionRegistry;
 pub use fault_lib_communicator::{DfmLoopExtensions, run_dfm_loop, run_protocol_dfm_loop};
+#[cfg(feature = "iceoryx2-reporting")]
 pub use fault_transport_iceoryx2::{Iceoryx2Transport, TransportInitError};
 pub use operation_cycle::{
     CycleEventType, CycleSource, ManualCycleProvider, OperationCycleEvent, OperationCycleProvider,
     OperationCycleTracker,
 };
 pub use query_api::{DfmQueryApi, DirectDfmQuery};
+#[cfg(feature = "iceoryx2-query")]
 pub use query_ipc::Iceoryx2DfmQuery;
 pub use transport::{DfmProtocolTransport, DfmTransport};
 

@@ -27,7 +27,10 @@ fn public_domain_aliases_are_neutral() {
 fn domain_containers_reject_overflow_without_truncation() {
     let text = "é".repeat(32);
     let id = FaultId::Text(to_static_short_string(&text).unwrap());
-    assert_eq!(serde_json::to_value(id).unwrap().get("Text").unwrap(), &text);
+    assert_eq!(
+        serde_json::to_value(id).unwrap().get("Text").unwrap(),
+        &text
+    );
     assert!(to_static_short_string("é".repeat(33)).is_err());
     assert_eq!(to_static_long_string("é".repeat(64)).unwrap().len(), 128);
     assert!(to_static_long_string("é".repeat(65)).is_err());

@@ -39,6 +39,7 @@ impl<S: SovdFaultStateStorage + 'static> DiagnosticFaultManager<S, Iceoryx2Trans
     /// # Panics
     /// Panics on worker/reporting setup failure. Query setup failure is non-fatal.
     #[allow(clippy::expect_used)]
+    #[cfg(feature = "iceoryx2-query")]
     pub fn with_query_server(storage: S, registry: FaultCatalogRegistry) -> Self {
         Self::try_with_protocol_transport(
             storage,

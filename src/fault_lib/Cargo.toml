@@ -16,7 +16,8 @@ license-file.workspace = true
 readme.workspace = true
 
 [features]
-default = []
+default = ["iceoryx2"]
+iceoryx2 = ["dep:fault_transport_iceoryx2", "fault_transport_iceoryx2/reporter"]
 testutils = []
 
 [lints]
@@ -24,9 +25,7 @@ workspace = true
 
 [dependencies]
 common = { path = "../common" }
-fault_transport_iceoryx2 = { path = "../fault_transport_iceoryx2", default-features = false, features = ["reporter"] }
-iceoryx2.workspace = true
-iceoryx2-bb-container.workspace = true
+fault_transport_iceoryx2 = { path = "../fault_transport_iceoryx2", default-features = false, optional = true }
 tracing.workspace = true
 serde_json.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -41,7 +40,8 @@ serial_test.workspace = true
 
 [[example]]
 name = "tst_app"
-required-features = ["testutils"]
+required-features = ["testutils", "iceoryx2"]
 
 [[example]]
 name = "catalog_and_reporter"
+required-features = ["iceoryx2"]

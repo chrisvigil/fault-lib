@@ -177,7 +177,7 @@ pub fn ipc_fault_to_sovd(ipc: &IpcSovdFault) -> SovdFault {
 /// Truncates keys/values to `ShortString` capacity. Entries beyond capacity
 /// (8) are silently dropped.
 pub fn env_data_to_ipc(env: &SovdEnvData) -> IpcEnvData {
-    use iceoryx2_bb_container::vector::Vector;
+    use fault_transport_iceoryx2::wire::WireVector;
     let mut ipc = IpcEnvData::new();
     for (k, v) in env {
         if ipc.is_full() {
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn env_data_overflow_truncates() {
-        use iceoryx2_bb_container::vector::Vector;
+        use fault_transport_iceoryx2::wire::WireVector;
         let mut env = SovdEnvData::new();
         for i in 0..20 {
             env.insert(alloc::format!("key_{i}"), alloc::format!("val_{i}"));

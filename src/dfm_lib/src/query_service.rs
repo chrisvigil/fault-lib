@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 The Contributors to Eclipse OpenSOVD (see CONTRIBUTORS)
 
 //! Worker-owned query services independent of the reporting transport.
-use crate::{sovd_fault_manager::SovdFaultManager, sovd_fault_storage::SovdFaultStateStorage};
+use crate::sovd_fault_manager::SovdFaultManager;
+#[cfg(feature = "iceoryx2-query")]
+use crate::sovd_fault_storage::SovdFaultStateStorage;
 use common::sink_error::SinkError;
 
 /// Created, polled and dropped on the DFM worker. Implementations need not be Send.
@@ -20,6 +22,7 @@ pub type QueryServiceFactory<S> =
 
 /// Select native query I/O independently of reporting.
 #[must_use]
+#[cfg(feature = "iceoryx2-query")]
 pub fn native_query_service_factory<S: SovdFaultStateStorage + 'static>() -> QueryServiceFactory<S>
 {
     Box::new(|manager| Ok(Box::new(crate::query_server::DfmQueryServer::new(manager)?)))

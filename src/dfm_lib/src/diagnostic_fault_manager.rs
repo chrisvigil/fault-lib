@@ -296,7 +296,7 @@ impl<S: SovdFaultStateStorage, T: DfmTransport> Drop for DiagnosticFaultManager<
 // Tests
 // ============================================================================
 
-#[cfg(test)]
+#[cfg(all(test, feature = "iceoryx2-reporting"))]
 #[cfg(not(miri))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

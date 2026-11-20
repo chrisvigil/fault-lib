@@ -18,6 +18,7 @@ filegroup(
 rust_library(
     name = "fault_lib",
     srcs = [":fault_lib_srcs"],
+    crate_features = ["iceoryx2"],
     crate_name = "fault_lib",
     edition = "2024",
     visibility = ["//visibility:public"],
@@ -38,7 +39,10 @@ rust_library(
 rust_library(
     name = "fault_lib_testutils",
     srcs = [":fault_lib_srcs"],
-    crate_features = ["testutils"],
+    crate_features = [
+        "testutils",
+        "iceoryx2",
+    ],
     crate_name = "fault_lib",
     edition = "2024",
     deps = [
@@ -71,6 +75,7 @@ rust_test(
 rust_test(
     name = "tests",
     srcs = [":fault_lib_srcs"],
+    crate_features = ["iceoryx2"],
     data = glob(["tests/data/**"]),
     edition = "2024",
     env = {

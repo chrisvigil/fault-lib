@@ -52,6 +52,33 @@ impl DfmTransport for Endpoint {
         Ok(true)
     }
 }
+impl crate::DfmProtocolTransport for Endpoint {
+    fn poll_catalog_requests(
+        &self,
+        _: &dyn Fn(&common::reporter_protocol::CatalogVerificationRequest) -> bool,
+    ) -> Result<(), SinkError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn paired_factory_failure_is_reported_without_native_features() {
+    let parent = thread::current().id();
+    let result = DiagnosticFaultManager::<_, Endpoint>::try_with_protocol_transport(
+        InMemoryStorage::new(),
+        Arc::try_unwrap(make_registry()).ok().unwrap(),
+        None,
+        None,
+        move || {
+            assert_ne!(thread::current().id(), parent);
+            Err(SinkError::TransportDown)
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(crate::DfmInitError::Transport(SinkError::TransportDown))
+    ));
+}
 struct Query {
     manager: SovdFaultManager<InMemoryStorage>,
     commands: mpsc::Receiver<bool>,

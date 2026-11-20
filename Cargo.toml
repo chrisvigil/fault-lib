@@ -10,6 +10,7 @@
 
 [workspace]
 resolver = "2"
+exclude = ["tests/fixtures/custom_transport"]
 
 members = [
   "src/common",

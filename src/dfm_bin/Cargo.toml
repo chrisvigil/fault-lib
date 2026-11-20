@@ -20,7 +20,7 @@ workspace = true
 
 [dependencies]
 common = { path = "../common" }
-dfm_lib = { path = "../dfm_lib" }
+dfm_lib = { path = "../dfm_lib", default-features = false, features = ["iceoryx2-reporting", "iceoryx2-query"] }
 clap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

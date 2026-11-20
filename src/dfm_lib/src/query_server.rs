@@ -17,6 +17,7 @@
 //! [`SovdFaultManager`]. Called from the DFM event loop via [`poll`](DfmQueryServer::poll).
 
 use common::sink_error::SinkError;
+use fault_transport_iceoryx2::wire::{WireVector, query::WireFaultVec};
 use fault_transport_iceoryx2::{
     query::NativeQueryServer,
     wire::{
@@ -27,7 +28,6 @@ use fault_transport_iceoryx2::{
         },
     },
 };
-use iceoryx2_bb_container::vector::Vector;
 
 use crate::{
     query_conversion::{env_data_to_ipc, sovd_fault_to_ipc},
@@ -92,7 +92,7 @@ impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
                     Ok(faults) => {
                         let total_count = u32::try_from(faults.len()).unwrap_or(u32::MAX);
                         let mut ipc_faults = IpcFaultListResponse {
-                            faults: iceoryx2_bb_container::vector::StaticVec::new(),
+                            faults: WireFaultVec::new(),
                             total_count,
                         };
                         for fault in faults.iter().take(MAX_FAULTS_PER_RESPONSE) {

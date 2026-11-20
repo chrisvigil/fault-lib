@@ -15,14 +15,17 @@ edition.workspace = true
 license-file.workspace = true
 authors.workspace = true
 
+[features]
+default = ["iceoryx2-reporting", "iceoryx2-query"]
+iceoryx2-reporting = ["dep:fault_transport_iceoryx2", "fault_transport_iceoryx2/dfm"]
+iceoryx2-query = ["dep:fault_transport_iceoryx2", "fault_transport_iceoryx2/query"]
+
 [lints]
 workspace = true
 
 [dependencies]
 common = { path = "../common" }
-fault_transport_iceoryx2 = { path = "../fault_transport_iceoryx2", default-features = false, features = ["dfm", "query"] }
-iceoryx2.workspace = true
-iceoryx2-bb-container.workspace = true
+fault_transport_iceoryx2 = { path = "../fault_transport_iceoryx2", default-features = false, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
 rust_kvs = { git = "https://github.com/eclipse-score/persistency.git", branch = "main" }
@@ -33,3 +36,11 @@ mockall.workspace = true
 serial_test.workspace = true
 tempfile = "3.20"
 tracing-subscriber.workspace = true
+
+[[example]]
+name = "sovd_fault_manager"
+required-features = ["iceoryx2-reporting"]
+
+[[example]]
+name = "dfm"
+required-features = ["iceoryx2-reporting"]

@@ -44,6 +44,7 @@ extern crate alloc;
 pub mod api;
 pub mod catalog;
 pub mod enabling_condition;
+#[cfg(feature = "iceoryx2")]
 pub mod iceoryx2_transport;
 pub mod reporter;
 pub mod sink;

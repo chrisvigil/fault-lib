@@ -212,3 +212,53 @@ impl DfmProtocolTransport for Iceoryx2Transport {
         Ok(())
     }
 }
+
+#[cfg(all(test, not(miri)))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    #[test]
+    #[serial_test::serial(ipc)]
+    fn saturated_condition_subscriber_does_not_block_dfm() {
+        let prefix = crate::unique_ipc_service_name("saturated_condition");
+        let name = format!("{prefix}/notification");
+        let node = NodeBuilder::new().create::<ServiceType>().unwrap();
+        let service = node
+            .service_builder(&ServiceName::new(&name).unwrap())
+            .publish_subscribe::<WireEnablingConditionNotification>()
+            .enable_safe_overflow(false)
+            .subscriber_max_buffer_size(1)
+            .open_or_create()
+            .unwrap();
+        let subscriber = service
+            .subscriber_builder()
+            .buffer_size(1)
+            .create()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let transport = Iceoryx2Transport::with_service_names(
+                &format!("{prefix}/event"),
+                &format!("{prefix}/catalog"),
+                &name,
+            )
+            .unwrap();
+            let notification = EnablingConditionNotification {
+                id: common::types::to_static_short_string("condition").unwrap(),
+                status: common::EnablingConditionStatus::Active,
+            };
+            transport
+                .publish_ec_notification(notification.clone())
+                .unwrap();
+            transport.publish_ec_notification(notification).unwrap();
+            tx.send(()).unwrap();
+        });
+        let completed = rx.recv_timeout(Duration::from_millis(300));
+        while subscriber.receive().unwrap().is_some() {}
+        worker.join().unwrap();
+        assert!(
+            completed.is_ok(),
+            "condition broadcasting blocked on a full subscriber"
+        );
+    }
+}

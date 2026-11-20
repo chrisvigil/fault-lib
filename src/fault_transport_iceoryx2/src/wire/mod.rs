@@ -11,4 +11,6 @@ mod types;
 pub use catalog::*;
 pub use enabling_condition::*;
 pub use fault::*;
+/// Native vector operations for optional query bridge code.
+pub use iceoryx2_bb_container::vector::Vector as WireVector;
 pub use types::*;

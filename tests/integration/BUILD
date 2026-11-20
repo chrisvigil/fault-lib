@@ -34,8 +34,23 @@ rust_test(
 )
 
 rust_test(
+    name = "native_catalog_transport_tests",
+    srcs = ["tests/native_catalog_transport.rs"],
+    edition = "2024",
+    deps = [
+        "//src/common",
+        "//src/fault_transport_iceoryx2",
+        "@score_fault_lib_crates//:serial_test",
+    ],
+)
+
+rust_test(
     name = "tests",
     srcs = [":integration_srcs"],
+    crate_features = [
+        "native-reporting",
+        "native-query",
+    ],
     edition = "2024",
     deps = [
         "//src/common",

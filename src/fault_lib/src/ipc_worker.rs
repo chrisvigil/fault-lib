@@ -22,7 +22,7 @@ use crate::{
     transport::ReporterTransport,
 };
 
-#[cfg(test)]
+#[cfg(all(test, feature = "iceoryx2"))]
 use crate::{fault_manager_sink::SinkInitError, iceoryx2_transport::Iceoryx2ReporterTransport};
 
 // ============================================================================
@@ -224,7 +224,7 @@ impl IpcWorker {
     ///
     /// Each test can supply a unique service name to avoid iceoryx2 shared
     /// memory conflicts when tests run in parallel.
-    #[cfg(all(test, not(miri)))]
+    #[cfg(all(test, not(miri), feature = "iceoryx2"))]
     pub fn with_test_service(
         sink_receiver: WorkerReceiver,
         retry_config: RetryConfig,
@@ -244,7 +244,7 @@ impl IpcWorker {
     ///
     /// Returns `SinkInitError::IpcService` if iceoryx2 node, service, or
     /// publisher creation fails (e.g. no shared memory, no permissions).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "iceoryx2"))]
     fn create(
         sink_receiver: WorkerReceiver,
         retry_config: RetryConfig,
@@ -392,6 +392,7 @@ mod tests {
     };
 
     use common::fault::FaultId;
+    #[cfg(feature = "iceoryx2")]
     use serial_test::serial;
 
     use super::*;
@@ -777,6 +778,7 @@ mod tests {
     // Each test uses a unique service name for defense-in-depth isolation.
 
     #[test]
+    #[cfg(feature = "iceoryx2")]
     #[serial(ipc)]
     fn worker_start_and_exit_with_retry_config() {
         let svc = unique_ipc_service_name("worker_start_exit");
@@ -807,6 +809,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "iceoryx2")]
     #[serial(ipc)]
     fn worker_exits_on_channel_disconnect() {
         let svc = unique_ipc_service_name("worker_disconnect");

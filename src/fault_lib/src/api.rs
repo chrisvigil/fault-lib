@@ -68,6 +68,7 @@ impl FaultApi {
     ///
     /// Returns `InitError::AlreadyInitialized` if called more than once.
     /// Returns `InitError::CatalogVerification` if catalog hash check fails.
+    #[cfg(feature = "iceoryx2")]
     #[tracing::instrument(skip(catalog))]
     pub fn try_new(catalog: FaultCatalog) -> Result<FaultApi, InitError> {
         Self::try_new_with_transport(
@@ -145,6 +146,7 @@ impl FaultApi {
     /// Use [`try_new`](Self::try_new) for the fallible version.
     #[allow(clippy::expect_used)]
     #[must_use]
+    #[cfg(feature = "iceoryx2")]
     pub fn new(catalog: FaultCatalog) -> FaultApi {
         Self::try_new(catalog).expect("FaultApi initialization failed")
     }
