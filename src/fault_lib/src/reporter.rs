@@ -379,11 +379,11 @@ mod design_tests {
         assert_sync::<Reporter>();
     }
 
-    /// REQ-1: `FaultRecord` must be `ZeroCopySend` for IPC transport.
+    /// REQ-1: Logical records can be transferred between worker threads.
     #[test]
-    fn req1_fault_record_is_zero_copy_send() {
-        fn assert_zero_copy<T: iceoryx2::prelude::ZeroCopySend>() {}
-        assert_zero_copy::<FaultRecord>();
+    fn req1_fault_record_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<FaultRecord>();
     }
 
     // ============================================================================

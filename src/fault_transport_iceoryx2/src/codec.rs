@@ -15,7 +15,7 @@ use common::{
     sink_error::SinkError,
     types::{DiagnosticEvent, LongString, MetadataVec, Sha256Vec, ShortString},
 };
-use iceoryx2_bb_container::{string::String as _, vector::Vector as _};
+use iceoryx2_bb_container::vector::Vector as _;
 
 /// Permanent payload conversion errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -104,7 +104,7 @@ fn decode_id(value: &WireFaultId) -> Result<FaultId, CodecError> {
 }
 fn encode_record(value: &FaultRecord) -> Result<WireFaultRecord, CodecError> {
     let mut env_data = WireMetadataVec::new();
-    for (key, value) in value.env_data.iter() {
+    for (key, value) in &value.env_data {
         env_data
             .push((encode_short(key)?, encode_short(value)?))
             .map_err(|_| CodecError::Capacity)?;

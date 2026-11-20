@@ -10,8 +10,7 @@
  * https://www.apache.org/licenses/LICENSE-2.0
  */
 
-use iceoryx2::prelude::ZeroCopySend;
-use iceoryx2_bb_container::vector::StaticVec;
+use crate::bounded::BoundedVec;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -22,17 +21,14 @@ use crate::{
 };
 
 /// Fixed-capacity vector of compliance tags (max 8).
-pub type ComplianceVec = StaticVec<ComplianceTag, 8>;
+pub type ComplianceVec = BoundedVec<ComplianceTag, 8>;
 
 /// Unique identifier for a fault.
 ///
 /// Three representations are supported to cover different use cases:
 /// numeric codes for DTC-like systems, human-readable text, and UUIDs
 /// for globally unique identification.
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ZeroCopySend,
-)]
-#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum FaultId {
     /// Numeric identifier (e.g. DTC-like `0x7001`).
     Numeric(u32),
@@ -43,8 +39,7 @@ pub enum FaultId {
 }
 
 /// Canonical fault type buckets used for analytics and tooling.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FaultType {
     /// Hardware fault (sensor, actuator, etc.).
     Hardware,
@@ -63,8 +58,7 @@ pub enum FaultType {
 }
 
 /// Align severities to DLT-like levels, stable for logging & UI filters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FaultSeverity {
     /// Finest-grained diagnostic output.
     Trace,
@@ -81,8 +75,7 @@ pub enum FaultSeverity {
 }
 
 /// Compliance/regulatory tags drive escalation, retention, and workflow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ComplianceTag {
     /// Fault is relevant for emissions regulation (e.g. OBD-II).
     EmissionRelevant,
@@ -95,8 +88,7 @@ pub enum ComplianceTag {
 }
 
 /// Lifecycle phase of the reporting component/system (for policy gating).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LifecyclePhase {
     /// System initialising.
     Init,
@@ -111,8 +103,7 @@ pub enum LifecyclePhase {
 }
 
 /// State of a fault’s lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LifecycleStage {
     /// Test not executed yet for this reporting window.
     NotTested,
@@ -213,12 +204,8 @@ pub struct FaultDescriptor {
     pub manager_side_reset: Option<ResetPolicy>,
 }
 
-/// IPC-safe timestamp with epoch-relative seconds and nanoseconds.
-///
-/// `std::time::SystemTime` has no stable memory layout, so this type
-/// is used for all timestamps that cross IPC boundaries.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, ZeroCopySend)]
-#[repr(C)]
+/// Timestamp with epoch-relative seconds and nanoseconds.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IpcTimestamp {
     /// Seconds elapsed since the Unix epoch.
     pub seconds_since_epoch: u64,
@@ -256,8 +243,7 @@ pub enum IpcTimestampError {
 }
 
 /// Concrete record produced on each `report()` call, also logged.
-#[derive(Debug, Clone, PartialEq, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FaultRecord {
     /// Fault identifier linking this record to its descriptor.
     pub id: FaultId,

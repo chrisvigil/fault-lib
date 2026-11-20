@@ -32,7 +32,6 @@ mod tests {
         fault::*,
         types::{to_static_long_string, to_static_short_string},
     };
-    use iceoryx2_bb_container::vector::Vector;
 
     use super::*;
 

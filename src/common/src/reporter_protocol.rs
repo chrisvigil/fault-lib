@@ -4,17 +4,13 @@
 //! Catalog verification for the paired reporter/DFM protocol.
 //!
 //! Requests verify preloaded catalogs; they do not register catalog contents.
-//! These bounded DTOs retain the current iceoryx2 wire constraints. Separating
-//! domain types from adapter wire representations is a follow-up migration.
-
-use iceoryx2::prelude::ZeroCopySend;
+//! Logical messages are independent of adapter wire representations.
 
 use crate::types::{LongString, Sha256Vec};
 
 /// A verification attempt. Correlation is scoped to the requesting endpoint;
 /// adapters must additionally route responses to the original requester.
-#[derive(Debug, Clone, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone)]
 pub struct CatalogVerificationRequest {
     /// Attempt identifier scoped to the requesting endpoint.
     pub request_id: u64,
@@ -25,8 +21,7 @@ pub struct CatalogVerificationRequest {
 }
 
 /// Verdict for exactly one verification attempt.
-#[derive(Debug, Clone, Copy, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, Copy)]
 pub struct CatalogVerificationResponse {
     /// Echo of the request's attempt identifier.
     pub request_id: u64,

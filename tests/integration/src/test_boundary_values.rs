@@ -283,15 +283,11 @@ fn fault_with_max_env_data_entries() {
 // 5. Unicode in fault IDs and env data
 // ============================================================================
 
-/// Non-ASCII (Unicode) characters in text `FaultIds` are rejected by
-/// `StaticString` which only accepts ASCII. This is a known API boundary.
+/// Text identifiers preserve valid UTF-8 within the byte capacity.
 #[test]
-fn unicode_in_text_fault_id_rejected() {
+fn unicode_in_text_fault_id_preserved() {
     let result = to_static_short_string("sensor.温度.stuck");
-    assert!(
-        result.is_err(),
-        "StaticString should reject non-ASCII characters"
-    );
+    assert_eq!(result.unwrap().as_str(), "sensor.温度.stuck");
 }
 
 /// ASCII-only text `FaultIds` with special characters work correctly.
@@ -334,14 +330,24 @@ fn special_ascii_chars_in_text_fault_id() {
     );
 }
 
-/// Non-ASCII (Unicode) env data values are rejected by `StaticString`.
-/// This documents the API boundary for IPC-safe types.
+/// Metadata preserves UTF-8 through processing, storage and direct queries.
 #[test]
-fn unicode_in_env_data_rejected() {
-    let result = to_static_short_string("エンジンルーム");
-    assert!(
-        result.is_err(),
-        "StaticString should reject non-ASCII env data values"
+#[serial]
+fn unicode_in_env_data_preserved() {
+    let mut harness = TestHarness::new(vec![hvac_catalog_config()]);
+    harness.clean_catalogs(&["hvac"]);
+    let record = make_fault_record_with_env(
+        FaultId::Numeric(0x7001),
+        LifecycleStage::Failed,
+        &[("location", "エンジンルーム")],
+    );
+    harness
+        .processor
+        .process_record(&make_path("hvac"), &record);
+    let (_, env_data) = harness.manager.get_fault("hvac", "0x7001").unwrap();
+    assert_eq!(
+        env_data.get("location").map(String::as_str),
+        Some("エンジンルーム")
     );
 }
 

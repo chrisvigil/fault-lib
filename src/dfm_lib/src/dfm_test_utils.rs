@@ -295,7 +295,7 @@ pub fn make_record(fault_id: FaultId, stage: LifecycleStage) -> FaultRecord {
 }
 
 pub fn make_path(path: &str) -> LongString {
-    LongString::from_str_truncated(path).unwrap()
+    LongString::try_from(path).unwrap()
 }
 
 /// Registry with manager-side debounce configured.

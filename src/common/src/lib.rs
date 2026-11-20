@@ -24,11 +24,8 @@
 //!   (`CountWithinWindow`, `HoldTime`, `EdgeWithCooldown`) in [`debounce`].
 //! - **Configuration** — reset/aging policies and per-report options
 //!   ([`config`]).
-//! - **IPC plumbing** — fixed-size string types, service names, and the
-//!   `DiagnosticEvent` envelope shared over iceoryx2.
-//!
-//! All public `#[repr(C)]` types in this crate implement `ZeroCopySend` so
-//! they can be transferred through iceoryx2 shared-memory channels.
+//! - **Transport contracts** — neutral bounded values, logical messages and
+//!   paired reporter/DFM endpoint traits. Adapters own native layouts.
 
 #![warn(missing_docs)]
 
@@ -49,10 +46,6 @@ pub mod enabling_condition;
 pub mod fault;
 /// Source identification types for fleet-wide fault attribution.
 pub mod ids;
-/// Well-known iceoryx2 service name constants.
-pub mod ipc_service_name;
-/// IPC service type alias for iceoryx2.
-pub mod ipc_service_type;
 pub mod reporter_protocol;
 /// Error types returned by fault sink implementations.
 pub mod sink_error;

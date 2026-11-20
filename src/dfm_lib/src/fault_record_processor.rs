@@ -376,12 +376,12 @@ impl<S: SovdFaultStateStorage> FaultRecordProcessor<S> {
     }
 
     pub fn check_hash_sum(&self, path: &LongString, hash_sum: &Sha256Vec) -> bool {
-        if let Some(catalog) = self.catalog_registry.get(&path.to_string()) {
-            let ret = catalog.config_hash() == hash_sum.to_vec();
+        if let Some(catalog) = self.catalog_registry.get(path.as_str()) {
+            let ret = catalog.config_hash() == hash_sum.as_slice();
             if !ret {
                 error!("Fault catalog hash sum error for {:?}", path.to_string());
                 error!("Expected {:?}", catalog.config_hash());
-                error!("Received {:?}", hash_sum.to_vec());
+                error!("Received {:?}", hash_sum.as_slice());
             }
             ret
         } else {

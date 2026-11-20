@@ -45,7 +45,7 @@ fn native_catalog_verdicts_are_routed_and_old_replies_cannot_satisfy_new_request
                     if request.request_id == 2 {
                         std::thread::sleep(Duration::from_millis(40));
                     }
-                    request.catalog_id == "known"
+                    request.catalog_id.as_str() == "known"
                 })
                 .unwrap();
             std::thread::sleep(Duration::from_millis(1));

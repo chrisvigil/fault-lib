@@ -58,7 +58,7 @@ fn playground() {
     let config = ReporterConfig {
         source: common::ids::SourceId {
             entity: to_static_short_string("source").unwrap(),
-            ecu: Some(common::types::ShortString::from_bytes("ECU-A".as_bytes()).unwrap()),
+            ecu: Some(common::types::ShortString::try_from("ECU-A").unwrap()),
             domain: Some(to_static_short_string("ADAS").unwrap()),
             sw_component: Some(to_static_short_string("Perception").unwrap()),
             instance: Some(to_static_short_string("0").unwrap()),

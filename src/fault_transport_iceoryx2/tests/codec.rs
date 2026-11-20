@@ -39,7 +39,7 @@ fn fault_reports_preserve_all_variants_and_bounded_payload_fields() {
                     env_data
                         .push((
                             to_static_short_string("k".repeat(64)).unwrap(),
-                            to_static_short_string("v".repeat(64)).unwrap(),
+                            to_static_short_string("é".repeat(32)).unwrap(),
                         ))
                         .unwrap();
                 }

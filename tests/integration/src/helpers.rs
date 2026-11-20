@@ -242,5 +242,5 @@ pub fn make_fault_record_with_env(
 
 /// Helper to create a [`LongString`] path for DFM routing.
 pub fn make_path(path: &str) -> LongString {
-    LongString::from_str_truncated(path).unwrap()
+    LongString::try_from(path).unwrap()
 }

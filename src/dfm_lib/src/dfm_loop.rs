@@ -446,7 +446,7 @@ mod tests {
         thread::sleep(Duration::from_millis(100));
 
         // Send a fault event via IPC
-        let path = LongString::from_str_truncated("test_entity").unwrap();
+        let path = LongString::try_from("test_entity").unwrap();
         let record = make_record(FaultId::Numeric(42), LifecycleStage::Failed);
         let event = DiagnosticEvent::Fault((path, record));
         send_event(&names.event, &event);
@@ -602,7 +602,7 @@ mod tests {
         thread::sleep(Duration::from_millis(100));
 
         // Send two fault events
-        let path = LongString::from_str_truncated("test_entity").unwrap();
+        let path = LongString::try_from("test_entity").unwrap();
         let record_a = make_record(
             FaultId::Text(to_static_short_string("fault_a").unwrap()),
             LifecycleStage::Failed,

@@ -379,7 +379,7 @@ mod tests {
     fn test_publish_sends_event_message() {
         let (client, rx) = new_for_publish_test();
         let fault_id = FaultId::Numeric(42);
-        let fault_name = ShortString::from_bytes("Test Fault".as_bytes()).unwrap();
+        let fault_name = ShortString::try_from("Test Fault").unwrap();
         let desc = stub_descriptor(fault_id, fault_name, None, None);
         let path = "test/path";
 
@@ -470,7 +470,7 @@ mod tests {
             sink_thread: None,
         };
 
-        let fault_name = ShortString::from_bytes("Test".as_bytes()).unwrap();
+        let fault_name = ShortString::try_from("Test").unwrap();
         let desc = stub_descriptor(FaultId::Numeric(1), fault_name, None, None);
         let path = "test/path";
 
@@ -489,7 +489,7 @@ mod tests {
     #[test]
     fn publish_rejects_path_too_long() {
         let (client, _rx) = new_for_publish_test();
-        let fault_name = ShortString::from_bytes("Test".as_bytes()).unwrap();
+        let fault_name = ShortString::try_from("Test").unwrap();
         let desc = stub_descriptor(FaultId::Numeric(1), fault_name, None, None);
 
         // Path longer than MAX_PATH_LENGTH
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn publish_rejects_invalid_path_format() {
         let (client, _rx) = new_for_publish_test();
-        let fault_name = ShortString::from_bytes("Test".as_bytes()).unwrap();
+        let fault_name = ShortString::try_from("Test").unwrap();
         let desc = stub_descriptor(FaultId::Numeric(1), fault_name, None, None);
 
         let result = <FaultManagerSink as FaultSinkApi>::publish(
@@ -595,7 +595,7 @@ mod tests {
             let client_clone = Arc::clone(&client);
             handles.push(thread::spawn(move || {
                 for j in 0..10 {
-                    let fault_name = ShortString::from_bytes("Test".as_bytes()).unwrap();
+                    let fault_name = ShortString::try_from("Test").unwrap();
                     let desc =
                         stub_descriptor(FaultId::Numeric(i * 100 + j), fault_name, None, None);
                     let _ = <FaultManagerSink as FaultSinkApi>::publish(

@@ -11,7 +11,6 @@
  */
 use core::fmt;
 
-use iceoryx2::prelude::ZeroCopySend;
 use serde::{Deserialize, Serialize};
 
 use crate::types::ShortString;
@@ -23,8 +22,7 @@ use crate::types::ShortString;
 /// Encoded as a set of optional tags that together uniquely identify a
 /// reporting entity within a vehicle.  All fields use IPC-safe fixed-size
 /// strings.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SourceId {
     /// Logical entity name (e.g. `"ADAS.Perception"`, `"HVAC"`).
     pub entity: ShortString,

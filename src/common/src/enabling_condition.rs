@@ -20,7 +20,6 @@
 //! See `docs/puml/new_enable_condition.puml` and `docs/puml/enable_condition_ntf.puml`
 //! for the design-level sequence diagrams.
 
-use iceoryx2::prelude::ZeroCopySend;
 use serde::{Deserialize, Serialize};
 
 use crate::types::ShortString;
@@ -30,8 +29,7 @@ use crate::types::ShortString;
 /// Enabling conditions gate fault detection: when a condition is `Active`,
 /// the associated fault monitors may report faults. When `Inactive`,
 /// fault detection for dependent monitors is suspended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EnablingConditionStatus {
     /// Condition is fulfilled — fault detection is enabled.
     Active,
@@ -42,11 +40,10 @@ pub enum EnablingConditionStatus {
 /// IPC notification broadcast from DFM to `FaultLib` instances when an
 /// enabling condition status changes.
 ///
-/// Published on the `dfm/enabling_condition/notification` IPC channel.
+/// Delivery and native service names belong to the selected adapter.
 /// `FaultLib` subscribers use this to update local `FaultMonitor` state and
 /// invoke registered callbacks.
-#[derive(Debug, Clone, PartialEq, Eq, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnablingConditionNotification {
     /// Identifier of the enabling condition (matches the entity used during registration).
     pub id: ShortString,

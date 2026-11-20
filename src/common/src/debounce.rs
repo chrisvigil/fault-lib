@@ -13,16 +13,10 @@ use alloc::collections::VecDeque;
 use core::time::Duration;
 use std::time::Instant;
 
-use iceoryx2::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// IPC-safe duration with guaranteed `#[repr(C)]` layout.
-///
-/// `std::time::Duration` has no stable memory layout, making it unsuitable
-/// for cross-process shared memory. This wrapper is used in all `#[repr(C)]`
-/// types that cross IPC boundaries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+/// Serializable duration with seconds and nanoseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IpcDuration {
     /// Whole seconds component.
     pub secs: u64,
@@ -67,8 +61,7 @@ impl From<IpcDuration> for Duration {
 }
 
 /// Debounce descriptions capture how noisy fault sources should be filtered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DebounceMode {
     /// Require N occurrences within a window to confirm fault Active.
     CountWithinWindow {
@@ -106,8 +99,7 @@ impl DebounceMode {
 }
 
 /// Debounce policy combining a mode with an optional log-throttle window.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DebouncePolicy {
     /// Debounce algorithm to apply.
     pub mode: DebounceMode,

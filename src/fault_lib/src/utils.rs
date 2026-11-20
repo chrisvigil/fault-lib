@@ -51,9 +51,11 @@ macro_rules! __fault_descriptor_compliance_vec {
     }};
     // One or more tags => fill the ComplianceVec
     ($($ctag:expr),+ $(,)?) => {{
+        const { assert!([$ (stringify!($ctag)),+].len() <= 8, "fault_descriptor!: at most 8 compliance tags"); }
         let mut v: common::fault::ComplianceVec = common::fault::ComplianceVec::new();
         $(
-            v.push($ctag);
+            #[allow(clippy::expect_used)]
+            v.push($ctag).expect("compliance count checked at compile time");
         )+
         v
     }};

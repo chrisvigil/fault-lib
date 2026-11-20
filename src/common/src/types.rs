@@ -10,35 +10,25 @@
  * https://www.apache.org/licenses/LICENSE-2.0
  */
 
-use iceoryx2::prelude::ZeroCopySend;
-use iceoryx2_bb_container::{
-    string::{StaticString, StringModificationError},
-    vector::StaticVec,
-};
+use crate::bounded::{BoundedString, BoundedStringError, BoundedVec};
 
 use crate::{enabling_condition::EnablingConditionStatus, fault::FaultRecord};
 
-/// IPC-safe fixed-size string (64 bytes).
-pub type ShortString = StaticString<64>;
-/// Capacity of [`LongString`] — the const-generic bound passed to `StaticString`.
+/// Bounded UTF-8 string (64 bytes).
+pub type ShortString = BoundedString<64>;
+/// Capacity of [`LongString`] in UTF-8 bytes.
 pub const LONG_STRING_CAPACITY: usize = 128;
-/// IPC-safe fixed-size string (128 bytes).
-pub type LongString = StaticString<LONG_STRING_CAPACITY>;
+/// Bounded UTF-8 string (128 bytes).
+pub type LongString = BoundedString<LONG_STRING_CAPACITY>;
 /// Fixed-capacity key-value metadata vector (max 8 entries).
-pub type MetadataVec = StaticVec<(ShortString, ShortString), 8>;
+pub type MetadataVec = BoundedVec<(ShortString, ShortString), 8>;
 /// Fixed-capacity vector for SHA-256 hash bytes (32 bytes).
-pub type Sha256Vec = StaticVec<u8, 32>;
+pub type Sha256Vec = BoundedVec<u8, 32>;
 
-/// IPC envelope that carries different diagnostic event types over a
-/// single iceoryx2 channel.
-///
-/// Size disparity: `Fault` (~1KB) vs `EnablingConditionRegister` (~64B).
-/// Boxing the large variant is NOT possible because this type crosses IPC
-/// boundaries via iceoryx2 shared memory, which requires `#[repr(C)]` layout
-/// and `ZeroCopySend`. `Box<T>` is a heap pointer — not valid across processes.
+/// Logical reporting envelope. Adapters own their separate wire representation.
+/// Inline payloads keep queue storage bounded without per-event allocation.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, ZeroCopySend)]
-#[repr(C)]
+#[derive(Debug, Clone)]
 pub enum DiagnosticEvent {
     /// Catalog hash for handshake verification.
     Hash((LongString, Sha256Vec)),
@@ -56,20 +46,16 @@ pub enum DiagnosticEvent {
 ///
 /// # Errors
 ///
-/// Returns [`StringModificationError`] if the input exceeds 64 bytes.
-pub fn to_static_short_string<T: AsRef<[u8]>>(
-    input: T,
-) -> Result<ShortString, StringModificationError> {
-    StaticString::try_from(input.as_ref())
+/// Returns [`BoundedStringError`] for invalid UTF-8 or input exceeding 64 bytes.
+pub fn to_static_short_string<T: AsRef<[u8]>>(input: T) -> Result<ShortString, BoundedStringError> {
+    ShortString::try_from(input.as_ref())
 }
 
 /// Convert a byte-like value into a [`LongString`] (128-byte static string).
 ///
 /// # Errors
 ///
-/// Returns [`StringModificationError`] if the input exceeds 128 bytes.
-pub fn to_static_long_string<T: AsRef<[u8]>>(
-    input: T,
-) -> Result<LongString, StringModificationError> {
-    StaticString::try_from(input.as_ref())
+/// Returns [`BoundedStringError`] for invalid UTF-8 or input exceeding 128 bytes.
+pub fn to_static_long_string<T: AsRef<[u8]>>(input: T) -> Result<LongString, BoundedStringError> {
+    LongString::try_from(input.as_ref())
 }

@@ -223,8 +223,6 @@ name = "common"
 version = "0.0.1"
 dependencies = [
  "arrayvec",
- "iceoryx2",
- "iceoryx2-bb-container",
  "mockall",
  "serde",
  "serde_json",
