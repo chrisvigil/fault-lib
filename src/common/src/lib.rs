@@ -34,6 +34,8 @@
 
 extern crate alloc;
 
+pub mod bounded;
+
 /// Fault catalog construction and management.
 pub mod catalog;
 /// Reset/aging policies and per-report runtime options.

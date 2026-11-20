@@ -22,6 +22,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        "@score_fault_lib_crates//:arrayvec",
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:serde",
@@ -33,10 +34,32 @@ rust_library(
 )
 
 rust_test(
+    name = "catalog_compatibility_tests",
+    srcs = ["tests/catalog_compatibility.rs"],
+    compile_data = glob(["tests/data/**"]),
+    edition = "2024",
+    deps = [
+        ":common",
+        "@score_fault_lib_crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "bounded_tests",
+    srcs = ["tests/bounded.rs"],
+    edition = "2024",
+    deps = [
+        ":common",
+        "@score_fault_lib_crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "tests",
     srcs = [":common_srcs"],
     edition = "2024",
     deps = [
+        "@score_fault_lib_crates//:arrayvec",
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:mockall",

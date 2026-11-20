@@ -48,6 +48,7 @@ alloc_instead_of_core = "deny"
 cast_possible_truncation = "warn"
 
 [workspace.dependencies]
+arrayvec = { version = "=0.7.6", default-features = false, features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
 iceoryx2 = { git = "https://github.com/eclipse-iceoryx/iceoryx2.git", rev = "eba5da4b8d8cb03bccf1394d88a05e31f58838dc" }
 iceoryx2-bb-container = { git = "https://github.com/eclipse-iceoryx/iceoryx2.git", rev = "eba5da4b8d8cb03bccf1394d88a05e31f58838dc" }
