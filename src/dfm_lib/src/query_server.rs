@@ -16,14 +16,17 @@
 //! tools via iceoryx2 request-response and dispatches them to the local
 //! [`SovdFaultManager`]. Called from the DFM event loop via [`poll`](DfmQueryServer::poll).
 
-use common::{
-    ipc_service_name::DFM_QUERY_SERVICE_NAME,
-    ipc_service_type::ServiceType,
-    query_protocol::{DfmQueryError, DfmQueryRequest, DfmQueryResponse, MAX_FAULTS_PER_RESPONSE},
-    sink_error::SinkError,
-    types::ShortString,
+use common::sink_error::SinkError;
+use fault_transport_iceoryx2::{
+    query::NativeQueryServer,
+    wire::{
+        WireShortString as ShortString,
+        query::{
+            DfmQueryError, DfmQueryRequest, DfmQueryResponse, IpcFaultListResponse,
+            MAX_FAULTS_PER_RESPONSE,
+        },
+    },
 };
-use iceoryx2::{port::server::Server, prelude::*};
 use iceoryx2_bb_container::vector::Vector;
 
 use crate::{
@@ -38,35 +41,21 @@ use crate::{
 /// Call [`poll`](Self::poll) from the DFM event loop to process pending
 /// requests.
 pub struct DfmQueryServer<S: SovdFaultStateStorage> {
-    server: Server<ServiceType, DfmQueryRequest, (), DfmQueryResponse, ()>,
+    server: NativeQueryServer,
     sovd_manager: SovdFaultManager<S>,
 }
 
 impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
-    /// Create a new query server on the given iceoryx2 node.
+    /// Create a new native query server on its owning worker thread.
     ///
-    /// Opens (or creates) the `dfm/query` request-response service and
-    /// creates a server port.
+    /// Opens the versioned native query service through the adapter.
     ///
     /// # Errors
     ///
     /// Returns `SinkError::TransportDown` if the iceoryx2 service or server
     /// port cannot be created.
-    pub fn new(
-        node: &Node<ServiceType>,
-        sovd_manager: SovdFaultManager<S>,
-    ) -> Result<Self, SinkError> {
-        let service_name =
-            ServiceName::new(DFM_QUERY_SERVICE_NAME).map_err(|_| SinkError::TransportDown)?;
-        let service = node
-            .service_builder(&service_name)
-            .request_response::<DfmQueryRequest, DfmQueryResponse>()
-            .open_or_create()
-            .map_err(|_| SinkError::TransportDown)?;
-        let server = service
-            .server_builder()
-            .create()
-            .map_err(|_| SinkError::TransportDown)?;
+    pub fn new(sovd_manager: SovdFaultManager<S>) -> Result<Self, SinkError> {
+        let server = NativeQueryServer::new()?;
 
         Ok(Self {
             server,
@@ -84,19 +73,7 @@ impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
     /// to the client - they do not propagate to the caller. Only transport-level
     /// failures (send/receive broken) return `Err`.
     pub fn poll(&self) -> Result<(), SinkError> {
-        loop {
-            let active_request = match self.server.receive() {
-                Ok(Some(req)) => req,
-                Ok(None) => break, // no more pending requests
-                Err(_) => return Err(SinkError::TransportDown),
-            };
-
-            let response = self.handle_request(&active_request);
-            active_request
-                .send_copy(response)
-                .map_err(|_| SinkError::TransportDown)?;
-        }
-        Ok(())
+        self.server.poll(&|request| self.handle_request(request))
     }
 
     fn handle_request(&self, request: &DfmQueryRequest) -> DfmQueryResponse {
@@ -106,7 +83,7 @@ impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
                 match self.sovd_manager.get_all_faults(&path_str) {
                     Ok(faults) => {
                         let total_count = u32::try_from(faults.len()).unwrap_or(u32::MAX);
-                        let mut ipc_faults = common::query_protocol::IpcFaultListResponse {
+                        let mut ipc_faults = IpcFaultListResponse {
                             faults: iceoryx2_bb_container::vector::StaticVec::new(),
                             total_count,
                         };

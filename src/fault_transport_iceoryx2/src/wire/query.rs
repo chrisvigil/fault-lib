@@ -14,7 +14,7 @@
 //!
 //! These types are `#[repr(C)]` + [`ZeroCopySend`] for iceoryx2 shared-memory
 //! transport. [`IpcSovdFault`] is the IPC-safe equivalent of
-//! `SovdFault` (in dfm_lib) with fixed-size fields.
+//! `SovdFault` (in `dfm_lib`) with fixed-size fields.
 //!
 //! # Lossy conversion
 //!
@@ -27,7 +27,7 @@
 use iceoryx2::prelude::ZeroCopySend;
 use iceoryx2_bb_container::vector::StaticVec;
 
-use crate::types::{LongString, ShortString};
+use super::{WireLongString as LongString, WireShortString as ShortString};
 
 /// Maximum number of faults in a single IPC response.
 pub const MAX_FAULTS_PER_RESPONSE: usize = 64;
@@ -155,6 +155,13 @@ pub enum DfmQueryResponse {
     /// Error response.
     Error(DfmQueryError),
 }
+
+pub use DfmQueryError as WireDfmQueryError;
+pub use DfmQueryRequest as WireDfmQueryRequest;
+pub use DfmQueryResponse as WireDfmQueryResponse;
+pub use IpcEnvData as WireIpcEnvData;
+pub use IpcFaultListResponse as WireIpcFaultListResponse;
+pub use IpcSovdFault as WireIpcSovdFault;
 
 #[cfg(test)]
 #[allow(

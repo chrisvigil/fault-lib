@@ -16,16 +16,16 @@
 //! iceoryx2 native request-response and converts the [`DfmQueryResponse`]
 //! back to `SovdFault` / `SovdEnvData`.
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, vec::Vec};
 use core::time::Duration;
 
-use common::{
-    ipc_service_name::DFM_QUERY_SERVICE_NAME,
-    ipc_service_type::ServiceType,
-    query_protocol::{DfmQueryError, DfmQueryRequest, DfmQueryResponse},
-    types::{LongString, ShortString},
+use fault_transport_iceoryx2::{
+    query::NativeQueryClient,
+    wire::{
+        WireLongString as LongString, WireShortString as ShortString,
+        query::{DfmQueryError, DfmQueryRequest, DfmQueryResponse},
+    },
 };
-use iceoryx2::{port::client::Client, prelude::*};
 
 use crate::{
     query_api::DfmQueryApi,
@@ -42,8 +42,7 @@ const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// queries/clears via iceoryx2 shared memory. The DFM must have a
 /// [`DfmQueryServer`](crate::query_server::DfmQueryServer) running.
 pub struct Iceoryx2DfmQuery {
-    client: Client<ServiceType, DfmQueryRequest, (), DfmQueryResponse, ()>,
-    node: Node<ServiceType>,
+    client: NativeQueryClient,
     timeout: Duration,
 }
 
@@ -68,27 +67,8 @@ impl Iceoryx2DfmQuery {
     /// Returns `Error::Storage` if the iceoryx2 service or client port
     /// cannot be opened.
     pub fn with_timeout(timeout: Duration) -> Result<Self, Error> {
-        let node = NodeBuilder::new()
-            .create::<ServiceType>()
-            .map_err(|e| Error::Storage(format!("failed to create node: {e:?}")))?;
-
-        let service_name = ServiceName::new(DFM_QUERY_SERVICE_NAME)
-            .map_err(|e| Error::Storage(format!("invalid service name: {e:?}")))?;
-
-        let service = node
-            .service_builder(&service_name)
-            .request_response::<DfmQueryRequest, DfmQueryResponse>()
-            .open_or_create()
-            .map_err(|e| Error::Storage(format!("failed to open query service: {e:?}")))?;
-
-        let client = service
-            .client_builder()
-            .create()
-            .map_err(|e| Error::Storage(format!("failed to create client: {e:?}")))?;
-
         Ok(Self {
-            client,
-            node,
+            client: NativeQueryClient::new().map_err(|e| Error::Storage(e.to_string()))?,
             timeout,
         })
     }
@@ -96,26 +76,9 @@ impl Iceoryx2DfmQuery {
     /// Send a request and wait for the response (blocking with timeout).
     #[allow(clippy::arithmetic_side_effects)]
     fn request(&self, req: DfmQueryRequest) -> Result<DfmQueryResponse, Error> {
-        let pending = self
-            .client
-            .send_copy(req)
-            .map_err(|e| Error::Storage(format!("send failed: {e:?}")))?;
-
-        // Poll for response with timeout
-        let deadline = std::time::Instant::now() + self.timeout;
-        loop {
-            if let Some(response) = pending
-                .receive()
-                .map_err(|e| Error::Storage(format!("receive failed: {e:?}")))?
-            {
-                return Ok(response.payload().clone());
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(Error::Storage(String::from("query timeout")));
-            }
-            // Brief sleep to avoid busy-waiting; DFM cycle is ~10ms
-            let _ = self.node.wait(Duration::from_millis(1));
-        }
+        self.client
+            .request(req, self.timeout)
+            .map_err(|e| Error::Storage(e.to_string()))
     }
 }
 

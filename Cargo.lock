@@ -269,6 +269,7 @@ name = "dfm_lib"
 version = "0.0.1"
 dependencies = [
  "common",
+ "fault_transport_iceoryx2",
  "iceoryx2",
  "iceoryx2-bb-container",
  "mockall",
@@ -363,6 +364,7 @@ version = "0.0.1"
 dependencies = [
  "clap",
  "common",
+ "fault_transport_iceoryx2",
  "iceoryx2",
  "iceoryx2-bb-container",
  "mockall",
@@ -373,6 +375,18 @@ dependencies = [
  "thiserror",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "fault_transport_iceoryx2"
+version = "0.0.1"
+dependencies = [
+ "common",
+ "iceoryx2",
+ "iceoryx2-bb-container",
+ "serial_test",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

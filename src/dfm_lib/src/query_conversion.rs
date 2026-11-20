@@ -27,9 +27,9 @@
 //! - Bool fields -> reconstructed `SovdFaultStatus` + `HashMap`
 //! - `u64` timestamps -> ISO 8601 strings (using existing `format_unix_timestamp`)
 
-use common::{
-    query_protocol::{IpcEnvData, IpcSovdFault},
-    types::{LongString, ShortString},
+use fault_transport_iceoryx2::wire::{
+    WireLongString as LongString, WireShortString as ShortString,
+    query::{IpcEnvData, IpcSovdFault},
 };
 
 use crate::sovd_fault_manager::{SovdEnvData, SovdFault, SovdFaultStatus};
@@ -296,7 +296,6 @@ mod tests {
         fault::{FaultId, LifecycleStage},
         types::to_static_short_string,
     };
-    use iceoryx2_bb_container::string::String as IceString;
 
     use super::*;
     use crate::{

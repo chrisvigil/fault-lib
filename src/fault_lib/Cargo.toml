@@ -24,6 +24,7 @@ workspace = true
 
 [dependencies]
 common = { path = "../common" }
+fault_transport_iceoryx2 = { path = "../fault_transport_iceoryx2", default-features = false, features = ["reporter"] }
 iceoryx2.workspace = true
 iceoryx2-bb-container.workspace = true
 tracing.workspace = true

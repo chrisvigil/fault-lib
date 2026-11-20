@@ -124,8 +124,8 @@ impl<S: SovdFaultStateStorage + 'static> DiagnosticFaultManager<S, Iceoryx2Trans
 
     /// Create a DFM with query server enabled for external IPC access.
     ///
-    /// When enabled, the DFM loop polls for incoming [`DfmQueryRequest`](common::query_protocol::DfmQueryRequest)s
-    /// and responds via iceoryx2 request-response on the `dfm/query` service.
+    /// When enabled, the DFM loop polls for native query requests and responds
+    /// via the versioned native request-response service.
     ///
     /// # Panics
     ///
@@ -213,23 +213,11 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
                 };
 
                 let query_server = if enable_query_server {
-                    match iceoryx2::node::NodeBuilder::new()
-                        .create::<common::ipc_service_type::ServiceType>()
-                    {
-                        Ok(query_node) => {
-                            let sovd = SovdFaultManager::new(worker_storage, worker_registry);
-                            match DfmQueryServer::new(&query_node, sovd) {
-                                Ok(server) => Some(server),
-                                Err(e) => {
-                                    error!(
-                                        "Failed to create DfmQueryServer, query/clear disabled: {e}"
-                                    );
-                                    None
-                                }
-                            }
-                        }
+                    let sovd = SovdFaultManager::new(worker_storage, worker_registry);
+                    match DfmQueryServer::new(sovd) {
+                        Ok(server) => Some(server),
                         Err(e) => {
-                            error!("Failed to create query server node, query/clear disabled: {e}");
+                            error!("Failed to create query server, query/clear disabled: {e}");
                             None
                         }
                     }

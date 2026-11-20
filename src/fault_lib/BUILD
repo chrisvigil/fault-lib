@@ -23,6 +23,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//src/common",
+        "//src/fault_transport_iceoryx2",
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:serde",
@@ -42,6 +43,7 @@ rust_library(
     edition = "2024",
     deps = [
         "//src/common",
+        "//src/fault_transport_iceoryx2",
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:serde",
@@ -76,6 +78,7 @@ rust_test(
     },
     deps = [
         "//src/common",
+        "//src/fault_transport_iceoryx2",
         "@score_fault_lib_crates//:iceoryx2",
         "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:mockall",

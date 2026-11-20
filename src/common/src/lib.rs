@@ -35,6 +35,7 @@
 extern crate alloc;
 
 pub mod bounded;
+pub mod transport;
 
 /// Fault catalog construction and management.
 pub mod catalog;
@@ -52,8 +53,6 @@ pub mod ids;
 pub mod ipc_service_name;
 /// IPC service type alias for iceoryx2.
 pub mod ipc_service_type;
-/// IPC wire types for DFM query/clear request-response protocol.
-pub mod query_protocol;
 pub mod reporter_protocol;
 /// Error types returned by fault sink implementations.
 pub mod sink_error;

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Contributors to Eclipse OpenSOVD (see CONTRIBUTORS)
+[package]
+name = "fault_transport_iceoryx2"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+reporter = []
+dfm = []
+query = []
+
+[dependencies]
+common = { path = "../common" }
+iceoryx2.workspace = true
+iceoryx2-bb-container.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serial_test.workspace = true

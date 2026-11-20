@@ -37,6 +37,7 @@
 extern crate alloc;
 
 pub mod aging_manager;
+pub(crate) mod dfm_loop;
 pub mod diagnostic_fault_manager;
 pub mod enabling_condition_registry;
 pub mod fault_catalog_registry;
