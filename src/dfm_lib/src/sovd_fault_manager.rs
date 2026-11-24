@@ -445,7 +445,6 @@ fn fault_id_to_code(fault_id: &fault::FaultId) -> String {
     }
 }
 
-#[allow(clippy::naive_bytecount)]
 fn fault_id_from_code(fault_code: &str) -> Result<fault::FaultId, Error> {
     // Numeric: "0x..." or "0X..." hex prefix (matches fault_id_to_code output)
     if let Some(hex) = fault_code
@@ -456,11 +455,8 @@ fn fault_id_from_code(fault_code: &str) -> Result<fault::FaultId, Error> {
         return Ok(fault::FaultId::Numeric(n));
     }
 
-    // UUID: 8-4-4-4-12 hex pattern (36 chars with dashes)
-    if fault_code.len() == 36
-        && fault_code.as_bytes().iter().filter(|&&b| b == b'-').count() == 4
-        && let Some(bytes) = parse_uuid_string(fault_code)
-    {
+    // Only the exact ASCII 8-4-4-4-12 pattern denotes a UUID.
+    if let Some(bytes) = parse_uuid_string(fault_code) {
         return Ok(fault::FaultId::Uuid(bytes));
     }
 
@@ -470,15 +466,25 @@ fn fault_id_from_code(fault_code: &str) -> Result<fault::FaultId, Error> {
 }
 
 /// Parse a UUID string in 8-4-4-4-12 hex format into 16 bytes.
-#[allow(clippy::arithmetic_side_effects)]
 fn parse_uuid_string(s: &str) -> Option<[u8; 16]> {
-    let hex: String = s.chars().filter(|c| *c != '-').collect();
-    if hex.len() != 32 {
+    let input = s.as_bytes();
+    if input.len() != 36
+        || !input.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+    {
         return None;
     }
+    let mut hex = input.iter().copied().filter(|byte| *byte != b'-');
     let mut bytes = [0u8; 16];
-    for (i, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    for byte in &mut bytes {
+        let high = char::from(hex.next()?).to_digit(16)?;
+        let low = char::from(hex.next()?).to_digit(16)?;
+        *byte = u8::try_from((high << 4) | low).ok()?;
     }
     Some(bytes)
 }
@@ -655,6 +661,15 @@ mod tests {
         let id = fault_id_from_code(code).unwrap();
         assert!(matches!(id, fault::FaultId::Text(_)));
     }
+
+    #[test]
+    fn fault_id_from_code_misplaced_uuid_dashes_remains_text() {
+        let code = "0102030405060708090a0b0c0d0e0f10----";
+        assert_eq!(
+            fault_id_from_code(code).unwrap(),
+            fault::FaultId::Text(ShortString::try_from(code).unwrap())
+        );
+    }
 }
 
 #[cfg(test)]
@@ -695,6 +710,47 @@ mod sovd_manager_tests {
     // ============================================================================
     // SovdFaultManager query tests
     // ============================================================================
+
+    #[test]
+    fn sovd_manager_unicode_uuid_like_text_id_can_be_queried_and_deleted() {
+        let code = format!("aé{}----", "a".repeat(29));
+        let id = FaultId::Text(to_static_short_string(&code).unwrap());
+        let catalog = FaultCatalogBuilder::new()
+            .cfg_struct(FaultCatalogConfig {
+                id: "unicode".into(),
+                version: 1,
+                faults: vec![FaultDescriptor {
+                    id: id.clone(),
+                    name: to_static_short_string("Unicode fault").unwrap(),
+                    summary: None,
+                    category: FaultType::Software,
+                    severity: FaultSeverity::Warn,
+                    compliance: ComplianceVec::new(),
+                    reporter_side_debounce: None,
+                    reporter_side_reset: None,
+                    manager_side_debounce: None,
+                    manager_side_reset: None,
+                }],
+            })
+            .unwrap()
+            .build();
+        let storage = Arc::new(InMemoryStorage::new());
+        let registry = Arc::new(FaultCatalogRegistry::new(vec![catalog]));
+        let mut processor =
+            make_processor_with_registry(Arc::clone(&storage), Arc::clone(&registry));
+        processor.process_record(
+            &make_path("unicode"),
+            &make_record(id, LifecycleStage::Failed),
+        );
+        let manager = SovdFaultManager::new(storage, registry);
+
+        let (fault, _) = manager.get_fault("unicode", &code).unwrap();
+        assert_eq!(fault.code, code);
+        assert_eq!(fault.typed_status.unwrap().test_failed, Some(true));
+        manager.delete_fault("unicode", &code).unwrap();
+        let (fault, _) = manager.get_fault("unicode", &code).unwrap();
+        assert_eq!(fault.typed_status.unwrap().test_failed, Some(false));
+    }
 
     /// `SovdFaultManager` `get_all_faults` returns stored faults.
     #[test]

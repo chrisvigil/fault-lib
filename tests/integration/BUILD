@@ -74,6 +74,7 @@ rust_test(
         "//src/common",
         "//src/dfm_lib",
         "//src/fault_lib",
+        "//src/fault_transport_iceoryx2:dfm_query",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:serial_test",
         "@score_fault_lib_crates//:tempfile",

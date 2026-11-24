@@ -85,10 +85,21 @@ impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
     }
 
     fn handle_request(&self, request: &DfmQueryRequest) -> DfmQueryResponse {
-        match request {
+        self.try_handle_request(request)
+            .unwrap_or_else(DfmQueryResponse::Error)
+    }
+
+    fn try_handle_request(
+        &self,
+        request: &DfmQueryRequest,
+    ) -> Result<DfmQueryResponse, DfmQueryError> {
+        // Wire strings are bytes, not guaranteed UTF-8. Never replace malformed
+        // identifier bytes: doing so could select a different fault for deletion.
+        Ok(match request {
             DfmQueryRequest::GetAllFaults(path) => {
-                let path_str = path.to_string();
-                match self.sovd_manager.get_all_faults(&path_str) {
+                let path_str = core::str::from_utf8(path.as_bytes())
+                    .map_err(|_| DfmQueryError::BadArgument)?;
+                match self.sovd_manager.get_all_faults(path_str) {
                     Ok(faults) => {
                         let total_count = u32::try_from(faults.len()).unwrap_or(u32::MAX);
                         let mut ipc_faults = IpcFaultListResponse {
@@ -104,9 +115,11 @@ impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
                 }
             }
             DfmQueryRequest::GetFault(path, fault_code) => {
-                let path_str = path.to_string();
-                let code_str = fault_code.to_string();
-                match self.sovd_manager.get_fault(&path_str, &code_str) {
+                let path_str = core::str::from_utf8(path.as_bytes())
+                    .map_err(|_| DfmQueryError::BadArgument)?;
+                let code_str = core::str::from_utf8(fault_code.as_bytes())
+                    .map_err(|_| DfmQueryError::BadArgument)?;
+                match self.sovd_manager.get_fault(path_str, code_str) {
                     Ok((fault, env)) => DfmQueryResponse::SingleFault(
                         sovd_fault_to_ipc(&fault),
                         env_data_to_ipc(&env),
@@ -115,21 +128,24 @@ impl<S: SovdFaultStateStorage> DfmQueryServer<S> {
                 }
             }
             DfmQueryRequest::DeleteAllFaults(path) => {
-                let path_str = path.to_string();
-                match self.sovd_manager.delete_all_faults(&path_str) {
+                let path_str = core::str::from_utf8(path.as_bytes())
+                    .map_err(|_| DfmQueryError::BadArgument)?;
+                match self.sovd_manager.delete_all_faults(path_str) {
                     Ok(()) => DfmQueryResponse::Ok,
                     Err(e) => DfmQueryResponse::Error(sovd_error_to_ipc(e)),
                 }
             }
             DfmQueryRequest::DeleteFault(path, fault_code) => {
-                let path_str = path.to_string();
-                let code_str = fault_code.to_string();
-                match self.sovd_manager.delete_fault(&path_str, &code_str) {
+                let path_str = core::str::from_utf8(path.as_bytes())
+                    .map_err(|_| DfmQueryError::BadArgument)?;
+                let code_str = core::str::from_utf8(fault_code.as_bytes())
+                    .map_err(|_| DfmQueryError::BadArgument)?;
+                match self.sovd_manager.delete_fault(path_str, code_str) {
                     Ok(()) => DfmQueryResponse::Ok,
                     Err(e) => DfmQueryResponse::Error(sovd_error_to_ipc(e)),
                 }
             }
-        }
+        })
     }
 }
 

@@ -224,6 +224,80 @@ mod native {
 
     #[test]
     #[serial(ipc)]
+    fn ipc_e2e_unicode_uuid_like_text_id_can_be_queried_and_deleted() {
+        let code = format!("aé{}----", "a".repeat(29));
+        let id = FaultId::Text(common::types::ShortString::try_from(code.as_str()).unwrap());
+        let mut config = hvac_catalog_config();
+        config.faults[0].id = id.clone();
+        let (_dfm, _dir) =
+            start_dfm_with_faults(vec![config], &[(id, LifecycleStage::Failed)], "hvac");
+
+        let client = Iceoryx2DfmQuery::new().unwrap();
+        let (fault, _) = client.get_fault("hvac", &code).unwrap();
+        assert_eq!(fault.code, code);
+        assert_eq!(fault.typed_status.unwrap().test_failed, Some(true));
+        client.delete_fault("hvac", &code).unwrap();
+        let (fault, _) = client.get_fault("hvac", &code).unwrap();
+        assert_eq!(fault.typed_status.unwrap().test_failed, Some(false));
+        // A subsequent request also proves the DFM query worker is still running.
+        assert_eq!(client.get_all_faults("hvac").unwrap().len(), 2);
+    }
+
+    #[test]
+    #[serial(ipc)]
+    fn ipc_e2e_rejects_malformed_query_identifiers_without_clearing_state() {
+        use fault_transport_iceoryx2::{
+            query::NativeQueryClient,
+            wire::{
+                WireLongString, WireShortString,
+                query::{DfmQueryError, DfmQueryRequest, DfmQueryResponse},
+            },
+        };
+
+        // These are legitimate Unicode identifiers, distinct from invalid bytes.
+        let path = "hvac�";
+        let code = "fault�";
+        let id = FaultId::Text(common::types::ShortString::try_from(code).unwrap());
+        let mut config = hvac_catalog_config();
+        config.id = path.into();
+        config.faults[0].id = id.clone();
+        let (dfm, _dir) =
+            start_dfm_with_faults(vec![config], &[(id, LifecycleStage::Failed)], path);
+        let valid_path = WireLongString::try_from(path).unwrap();
+        let valid_code = WireShortString::try_from(code).unwrap();
+        let invalid_path = WireLongString::try_from(&b"hvac\xff"[..]).unwrap();
+        let invalid_code = WireShortString::try_from(&b"fault\xff"[..]).unwrap();
+        let requests = [
+            DfmQueryRequest::GetAllFaults(invalid_path.clone()),
+            DfmQueryRequest::GetFault(invalid_path.clone(), valid_code.clone()),
+            DfmQueryRequest::GetFault(valid_path.clone(), invalid_code.clone()),
+            DfmQueryRequest::DeleteAllFaults(invalid_path.clone()),
+            DfmQueryRequest::DeleteFault(invalid_path, valid_code),
+            DfmQueryRequest::DeleteFault(valid_path, invalid_code),
+        ];
+        let client = NativeQueryClient::new().unwrap();
+        let responses: Vec<_> = requests
+            .into_iter()
+            .map(|request| client.request(request, Duration::from_secs(1)).unwrap())
+            .collect();
+        assert!(
+            responses.iter().all(|response| matches!(
+                response,
+                DfmQueryResponse::Error(DfmQueryError::BadArgument)
+            )),
+            "malformed queries must not be reinterpreted: {responses:?}"
+        );
+
+        let (fault, _) = dfm.query_api().get_fault(path, code).unwrap();
+        assert_eq!(fault.typed_status.unwrap().test_failed, Some(true));
+        let valid_client = Iceoryx2DfmQuery::new().unwrap();
+        let (fault, _) = valid_client.get_fault(path, code).unwrap();
+        assert_eq!(fault.code, code);
+        assert_eq!(fault.typed_status.unwrap().test_failed, Some(true));
+    }
+
+    #[test]
+    #[serial(ipc)]
     fn ipc_e2e_query_all_faults() {
         let (dfm, _dir) = start_dfm_with_faults(
             vec![hvac_catalog_config()],
