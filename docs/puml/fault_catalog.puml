@@ -24,35 +24,37 @@ box "DFM Process"
 participant DiagnosticFaultMgr order 4
 end box
 
-FaultLib -> FaultLib : read_and_verify_catalog_config_file()
-FaultLib -> FaultLib : calculate_catalog_hashsum()
+note right of FaultLib
+    Caller supplies an already-built catalog.
+    Its canonical JSON digest is computed by the catalog builder.
+end note
 
 create IpcWorker
-FaultLib -> IpcWorker : spawn thread + create\npublisher ("dfm/event") +\nEC notification subscriber
-FaultLib -> FaultLib : create subscriber\n("dfm/event/hash/response")
+FaultLib -> IpcWorker : spawn thread; invoke endpoint factory\n(native event publisher, catalog client,\nEC notification subscriber)
 note right of IpcWorker
-    IPC transport is pluggable via **FaultSinkApi** trait
-    (reporter side) and **DfmTransport** trait (DFM side).
+    Worker endpoints implement **ReporterTransport**
+    and **DfmProtocolTransport**.
     Default implementation: iceoryx2 zero-copy shared memory.
 end note
 
 == Hash Verification (IPC - default: iceoryx2) ==
 
-FaultLib ->> IpcWorker : mpsc::try_send(\nDiagnosticEvent::Hash(catalog_id, hash))
-IpcWorker ->> DiagnosticFaultMgr : publish on "dfm/event"
+FaultLib ->> IpcWorker : mpsc::try_send(VerifyCatalog)\n(request_id, catalog_id, digest)
+IpcWorker ->> DiagnosticFaultMgr : ReporterTransport::verify_catalog\nrequest-response on "dfm/native/v3/catalog"
 
-DiagnosticFaultMgr -> DiagnosticFaultMgr : check_hash_sum(path, hash)
-DiagnosticFaultMgr ->> FaultLib : publish bool\non "dfm/event/hash/response"
+DiagnosticFaultMgr -> DiagnosticFaultMgr : poll_catalog_requests verifier:\ncheck_hash_sum(catalog_id, digest)\nagainst preloaded catalog
+DiagnosticFaultMgr ->> IpcWorker : requester-routed verdict\n(echo request_id)
+IpcWorker ->> FaultLib : return matching verdict via local response channel
 note right of FaultLib
-    FaultLib polls subscriber directly
-    (not via IpcWorker) every 50ms,
-    timeout 500ms.
+    FaultLib waits up to 500ms for the worker result.
+    Worker verification is also bounded by 500ms.
+    No boolean-broadcast fallback or catalog upload.
 end note
 
-alt [["Response received within 500ms"]]
-    FaultLib -> FaultLib : FaultCatalogOk()
+alt Matching catalog verified before timeout
+    FaultLib -> FaultLib : commit singleton state
     App <-- FaultLib : Ok(FaultApi)
-else [["Timeout (DFM not responding)"]]
+else Mismatch, unknown catalog, timeout or transport failure
     App <-- FaultLib : Err(CatalogVerification)
 end
 

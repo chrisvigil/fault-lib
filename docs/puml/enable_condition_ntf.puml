@@ -34,21 +34,17 @@ end box
 == Setup ==
 
 App2 -> FaultLib2 : create_fault_monitor(["entity"], callback)
+FaultLib2 -> FaultLib2 : EnablingConditionManager.register_monitor(condition_ids, callback)
 create FaultMonitor
-FaultLib2 -> FaultMonitor : new(condition_ids, callback)
-FaultMonitor -> FaultLib2 : register_monitor()
-FaultLib2 -> FaultLib2 : EnablingConditionManager.register_monitor()
+FaultLib2 -> FaultMonitor : construct handle (monitor_id, manager)
 note right of FaultLib2
     The FaultLib keeps locally the track which fault
     monitors are subscribing on which enabling conditions.
     Monitors are auto-unregistered when dropped (RAII).
 
-    **Process crash**: FaultMonitor uses Drop for cleanup,
-    so a process crash bypasses unregistration. Currently
-    the DFM does not implement dead-publisher detection -
-    stale monitor registrations remain until DFM restart.
-    //TODO: add dead-publisher detection to DfmTransport//
-    //trait and clean up stale registrations on crash.//
+    Monitor registrations live only in this process.
+    DFM tracks condition statuses, not remote monitors.
+    Notifications are best-effort, without snapshot/replay.
 end note
 
 == Status Reporting ==
@@ -57,9 +53,9 @@ App1 -> EC : report_status(Active)
 EC -> FaultLib1 : EnablingConditionManager.report_status()
 FaultLib1 -> FaultLib1 : update local state + notify local monitors
 FaultLib1 ->> IW1 : mpsc::try_send(\nEnablingConditionStatusChange\n(entity, Active))
-IW1 ->> DiagFaultMgr : publish on "dfm/event"\n(IPC via FaultSinkApi;\ndefault: iceoryx2)
+IW1 ->> DiagFaultMgr : publish on "dfm/native/v3/event"\n(via ReporterTransport;\ndefault: iceoryx2)
 DiagFaultMgr -> EnablingConditionRegistry : update_status(entity, Active)
-DiagFaultMgr ->> IW2 : publish on\n"dfm/enabling_condition/notification"\n(IPC via DfmTransport;\ndefault: iceoryx2)
+DiagFaultMgr ->> IW2 : publish changed status on\n"dfm/native/v3/enabling_condition/notification"\n(via DfmTransport;\ndefault: iceoryx2)
 note right of IW2
     IpcWorker polls the IPC
     subscriber in its main loop

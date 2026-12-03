@@ -1,0 +1,318 @@
+diff --git a/docs.bzl b/docs.bzl
+--- a/docs.bzl
++++ b/docs.bzl
+@@ -126,7 +126,17 @@
+             "**/*.json",
+             "**/*.csv",
+             "**/*.inc",
+-        ], exclude = ["**/tests/*"], allow_empty = True),
++        ], exclude = [
++            "**/tests/*",
++            "bazel-*/**",
++            "_build/**",
++            ".venv*/**",
++            "venv/**",
++            "env/**",
++            ".cache/**",
++            ".git/**",
++            "target/**",
++        ], allow_empty = True),
+         config = ":" + source_dir + "/conf.py",
+         extra_opts = [
+             "-W",
+diff --git a/src/extensions/BUILD b/src/extensions/BUILD
+--- a/src/extensions/BUILD
++++ b/src/extensions/BUILD
+@@ -19,5 +19,6 @@
+     name = "score_plantuml",
+     srcs = ["@score_docs_as_code//src/extensions:score_plantuml.py"],
+     imports = ["."],
++    deps = ["@score_docs_as_code//src/find_runfiles"],
+     visibility = ["//visibility:public"],
+ )
+diff --git a/src/extensions/score_layout/BUILD b/src/extensions/score_layout/BUILD
+--- a/src/extensions/score_layout/BUILD
++++ b/src/extensions/score_layout/BUILD
+@@ -21,5 +21,5 @@
+     imports = ["."],
+     visibility = ["//visibility:public"],
+     # TODO: Figure out if all requirements are needed or if we can break it down a bit
+-    deps = all_requirements,
++    deps = all_requirements + ["@score_docs_as_code//src/find_runfiles"],
+ )
+diff --git a/src/extensions/score_layout/__init__.py b/src/extensions/score_layout/__init__.py
+--- a/src/extensions/score_layout/__init__.py
++++ b/src/extensions/score_layout/__init__.py
+@@ -17,6 +17,7 @@
+ import html_options
+ import sphinx_options
+ from sphinx.application import Sphinx
++from src.find_runfiles import resolve_resource
+ 
+ 
+ def setup(app: Sphinx) -> dict[str, str | bool]:
+@@ -38,15 +39,8 @@
+     # Setting HTML static path
+     # For now this seems the only place this is used / needed.
+     # In the future it might be a good idea to make this available in other places, maybe via the 'find_runfiles' lib
+-    if r := os.getenv("RUNFILES_DIR"):
+-        dirs = [str(x) for x in Path(r).glob("*score_docs_as_code+")]
+-        if dirs:
+-            # Happens if 'score_docs_as_code' is used as Module
+-            p = str(r) + "/score_docs_as_code+/src/assets"
+-        else:
+-            # Only happens in 'score_docs_as_code' repository
+-            p = str(r) + "/_main/src/assets"
+-        app.config.html_static_path = app.config.html_static_path + [p]
++    assets = resolve_resource("score_docs_as_code+/src/assets/css/score.css").parent.parent
++    app.config.html_static_path = app.config.html_static_path + [str(assets)]
+ 
+     app.add_css_file("css/score.css", priority=500)
+     app.add_css_file("css/score_needs.css", priority=500)
+diff --git a/src/extensions/score_metamodel/BUILD b/src/extensions/score_metamodel/BUILD
+--- a/src/extensions/score_metamodel/BUILD
++++ b/src/extensions/score_metamodel/BUILD
+@@ -25,7 +25,7 @@
+     ],
+     visibility = ["//visibility:public"],
+     # TODO: Figure out if all requirements are needed or if we can break it down a bit
+-    deps = all_requirements,
++    deps = all_requirements + ["@score_docs_as_code//src/find_runfiles"],
+ )
+ 
+ score_py_pytest(
+diff --git a/src/extensions/score_metamodel/external_needs.py b/src/extensions/score_metamodel/external_needs.py
+--- a/src/extensions/score_metamodel/external_needs.py
++++ b/src/extensions/score_metamodel/external_needs.py
+@@ -13,6 +13,7 @@
+ 
+ import json
+ import os
++from src.find_runfiles import resolve_resource
+ import subprocess
+ import sys
+ from dataclasses import dataclass
+@@ -143,22 +144,7 @@
+     for e in external_needs:
+         assert not e.path_to_target  # path_to_target is always empty
+         json_file = f"{e.bazel_module}+/{e.target}/_build/needs/needs.json"
+-        if r := os.getenv("RUNFILES_DIR"):
+-            logger.debug("Using runfiles to determine external needs JSON file.")
+-            fixed_json_file = Path(r) / json_file
+-        else:
+-            logger.debug(
+-                "Running outside bazel. Determining git root for external needs JSON file."
+-            )
+-            git_root = Path.cwd().resolve()
+-            while not (git_root / ".git").exists():
+-                git_root = git_root.parent
+-                if git_root == Path("/"):
+-                    sys.exit("Could not find git root.")
+-            logger.debug(f"Git root found: {git_root}")
+-            fixed_json_file = (
+-                git_root / "bazel-bin" / "ide_support.runfiles" / json_file
+-            )
++        fixed_json_file = resolve_resource(json_file)
+ 
+         logger.debug(f"Fixed JSON file path: {json_file} -> {fixed_json_file}")
+         json_file = fixed_json_file
+diff --git a/src/extensions/score_plantuml.py b/src/extensions/score_plantuml.py
+--- a/src/extensions/score_plantuml.py
++++ b/src/extensions/score_plantuml.py
+@@ -25,11 +25,13 @@
+ """
+ 
+ import os
++import shlex
+ import sys
+ from pathlib import Path
+ 
+ from sphinx.application import Sphinx
+ from sphinx.util import logging
++from src.find_runfiles import resolve_resource
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -83,7 +85,9 @@
+ 
+ 
+ def setup(app: Sphinx):
+-    app.config.plantuml = find_correct_path(str(get_runfiles_dir()))
++    app.config.plantuml = shlex.quote(
++        str(resolve_resource("score_docs_as_code+/src/plantuml"))
++    )
+     app.config.plantuml_output_format = "svg_obj"
+     app.config.plantuml_syntax_error_image = True
+     app.config.needs_build_needumls = "_plantuml_sources"
+diff --git a/src/find_runfiles/BUILD b/src/find_runfiles/BUILD
+--- a/src/find_runfiles/BUILD
++++ b/src/find_runfiles/BUILD
+@@ -18,6 +18,7 @@
+     name = "find_runfiles",
+     srcs = ["__init__.py"],
+     imports = ["."],
++    deps = ["@rules_python//python/runfiles"],
+     visibility = ["//visibility:public"],
+ )
+ 
+diff --git a/src/find_runfiles/__init__.py b/src/find_runfiles/__init__.py
+--- a/src/find_runfiles/__init__.py
++++ b/src/find_runfiles/__init__.py
+@@ -1,122 +1,157 @@
+ # *******************************************************************************
+ # Copyright (c) 2025 Contributors to the Eclipse Foundation
+ #
+ # See the NOTICE file(s) distributed with this work for additional
+ # information regarding copyright ownership.
+ #
+ # This program and the accompanying materials are made available under the
+ # terms of the Apache License Version 2.0 which is available at
+ # https://www.apache.org/licenses/LICENSE-2.0
+ #
+ # SPDX-License-Identifier: Apache-2.0
+ # *******************************************************************************
+ import logging
+ import os
+ import sys
+ from pathlib import Path
++
++from python.runfiles import runfiles
+ 
+ logger = logging.getLogger(__name__)
+ # logger.setLevel(logging.DEBUG)
+ 
+ 
+ def _log_debug(message: str):
+     # TODO: why does logger not print anything?
+     logger.debug(message)
+     print(message)
+ 
+ 
+ def find_git_root():
+     # TODO: is __file__ ever resolved into the bazel cache directories?
+     # Then this function will not work!
+     # TODO: use os.getenv("BUILD_WORKSPACE_DIRECTORY")?
+     git_root = Path(__file__).resolve()
+     while not (git_root / ".git").exists():
+         git_root = git_root.parent
+         if git_root == Path("/"):
+             sys.exit(
+                 "Could not find git root. Please run this script from the "
+                 "root of the repository."
+             )
+     return git_root
+ 
+ 
+ def get_runfiles_dir_impl(
+     cwd: Path,
+     conf_dir: Path,
+     env_runfiles: Path | None,
+     git_root: Path,
+ ) -> Path:
+     """Functional (and therefore testable) logic to determine the runfiles directory."""
+ 
+     _log_debug(
+         "get_runfiles_dir_impl(\n"
+         f"  {cwd=},\n"
+         f"  {conf_dir=},\n"
+         f"  {env_runfiles=},\n"
+         f"  {git_root=}\n"
+         ")"
+     )
+ 
+     if env_runfiles:
+         # Runfiles are only available when running in Bazel.
+         # bazel build and bazel run are both supported.
+         # i.e. `bazel build //:docs` and `bazel run //:docs`.
+         _log_debug("Using env[runfiles] to find the runfiles...")
+ 
+         if env_runfiles.is_absolute():
+             # In case of `bazel run` it will point to the global cache directory, which
+             # has a new hash every time. And it's not pretty.
+             # However `bazel-out` is a symlink to that same cache directory!
+             parts = str(env_runfiles).split("/bazel-out/")
+             if len(parts) != 2:
+                 # This will intentionally also fail if "bazel-out" appears multiple
+                 # times in the path. Will be fixed on demand only.
+                 sys.exit("Could not find bazel-out in runfiles path.")
+             runfiles_dir = git_root / Path("bazel-out") / parts[1]
+             _log_debug(f"Made runfiles dir pretty: {runfiles_dir}")
+         else:
+             runfiles_dir = git_root / env_runfiles
+ 
+     else:
+         # The only way to land here is when running from within the virtual
+         # environment created by the `:ide_support` rule.
+         # i.e. esbonio or manual sphinx-build execution within the virtual
+         # environment.
+         _log_debug("Running outside bazel.")
+ 
+         print(f"{git_root=}")
+ 
+         # TODO: "process-docs" is in SOURCE_DIR!!
+         runfiles_dir = (
+             Path(git_root) / "bazel-bin" / "process-docs" / "ide_support.runfiles"
+         )
+ 
+     return runfiles_dir
+ 
+ 
+ def get_runfiles_dir() -> Path:
+     """Runfiles directory relative to conf.py"""
+ 
+     # FIXME CONF_DIRECTORY is our invention. When running from esbonio, this is not
+     # set. It seems to provide app.confdir instead...
+     conf_dir = os.getenv("CONF_DIRECTORY")
+     assert conf_dir
+ 
+     env_runfiles = os.getenv("RUNFILES_DIR")
+ 
+     runfiles = Path(
+         get_runfiles_dir_impl(
+             cwd=Path(os.getcwd()),
+             conf_dir=Path(conf_dir),
+             env_runfiles=Path(env_runfiles) if env_runfiles else None,
+             git_root=find_git_root(),
+         )
+     )
+ 
+     if not runfiles.exists():
+         sys.exit(
+             f"Could not find runfiles at {runfiles}. Have a look at "
+             "README.md for instructions on how to build docs."
+         )
+ 
+     return runfiles
++
++
++def resolve_resource(logical_path: str, *, fallback: Path | None = None) -> Path:
++    """Resolve a declared file in this tool's runfiles, or a manual IDE tree."""
++    candidates = [logical_path]
++    if logical_path.startswith("score_docs_as_code+/"):
++        candidates.append("_main/" + logical_path.split("/", 1)[1])
++
++    in_bazel = bool(
++        os.environ.get("RUNFILES_MANIFEST_FILE") or os.environ.get("RUNFILES_DIR")
++    )
++    if in_bazel:
++        resolver = runfiles.Create()
++        for candidate in candidates:
++            location = resolver.Rlocation(candidate) if resolver else None
++            if location and Path(location).is_file():
++                return Path(location)
++        mode = "manifest" if os.getenv("RUNFILES_MANIFEST_FILE") else "directory"
++        raise FileNotFoundError(f"Missing runfile {logical_path!r} in {mode} mode")
++
++    if fallback is not None:
++        if fallback.is_file():
++            return fallback
++    else:
++        current = Path.cwd().resolve()
++        for root in (current, *current.parents):
++            if (root / ".git").exists():
++                for candidate in candidates:
++                    location = root / "bazel-bin" / "ide_support.runfiles" / candidate
++                    if location.is_file():
++                        return location
++                break
++    raise FileNotFoundError(f"Missing runfile {logical_path!r} in manual/IDE mode")

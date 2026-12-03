@@ -174,8 +174,8 @@ impl HvacApp {
         let record = self.blower_fault.create_record(LifecycleStage::Failed);
 
         // Publish to DFM via the IPC sink.
-        // `path` identifies the IPC channel (e.g. service name).
-        if let Err(err) = self.blower_fault.publish("hvac/blower", record) {
+        // `path` identifies the entity/catalog lookup key, not the IPC service.
+        if let Err(err) = self.blower_fault.publish("hvac", record) {
             eprintln!("failed to enqueue blower mismatch fault: {err}");
         }
     }
@@ -203,7 +203,7 @@ fn main() {
     let reporter_cfg = ReporterConfig {
         source: SourceId {
             entity: to_static_short_string("HVAC.Controller").unwrap(),
-            ecu: Some(ShortString::from_bytes(b"CCU-SoC-A").unwrap()),
+            ecu: Some(ShortString::try_from("CCU-SoC-A").unwrap()),
             domain: Some(to_static_short_string("HVAC").unwrap()),
             sw_component: Some(to_static_short_string("ClimateManager").unwrap()),
             instance: None,

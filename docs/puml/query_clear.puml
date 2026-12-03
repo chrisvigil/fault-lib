@@ -27,24 +27,24 @@ end box
 note over Server
     DfmQueryServer created inside
     fault_lib_receiver_thread when
-    enable_query_server = true.
-    Service: "dfm/query" (request-response).
+    supplied native query service factory runs.
+    Service: "dfm/native/v3/query" (request-response).
 end note
 
-Client -> Iceoryx2DfmQuery : new()\nconnects to "dfm/query" service
+Client -> Iceoryx2DfmQuery : new()\nopens or creates "dfm/native/v3/query"
 
 == Query: GetAllFaults ==
 
 Client -> Iceoryx2DfmQuery : get_all_faults(entity_path)
-Iceoryx2DfmQuery -> Iceoryx2DfmQuery : path -> LongString (128B)\n(rejects if too long)
+Iceoryx2DfmQuery -> Iceoryx2DfmQuery : path -> WireLongString (128B)\n(truncates if too long)
 Iceoryx2DfmQuery ->> Server : IPC send (default: iceoryx2)\nDfmQueryRequest::GetAllFaults(path)
-Iceoryx2DfmQuery -> Iceoryx2DfmQuery : poll response\n(1s timeout, 10ms interval)
+Iceoryx2DfmQuery -> Iceoryx2DfmQuery : poll response\n(default 1s timeout, 1ms wait)
 
 Server -> Server : poll() receives request
 Server -> SovdFaultManager : get_all_faults(path)
 SovdFaultManager -> SovdFaultStorage : read fault states
 SovdFaultManager --> Server : Vec<SovdFault>
-Server -> Server : convert to IpcSovdFault\n(lossy: String->ShortString,\nHashMap omitted)
+Server -> Server : convert to adapter-owned IpcSovdFault\n(lossy: 64/128-byte text fields,\nstatus bits carried; schema omitted)
 Server ->> Iceoryx2DfmQuery : DfmQueryResponse::FaultList\n(max 64 faults per response)
 
 Iceoryx2DfmQuery -> Iceoryx2DfmQuery : convert IpcSovdFault -> SovdFault
@@ -86,7 +86,7 @@ Server -> SovdFaultManager : delete_fault(path, code)
 SovdFaultManager -> SovdFaultStorage : delete fault state
 SovdFaultStorage --> SovdFaultManager : Err(StorageError)
 SovdFaultManager --> Server : Err(Storage(msg))
-Server -> Server : truncate msg to ShortString (64B)
+Server -> Server : truncate msg to WireShortString (64B)
 Server ->> Iceoryx2DfmQuery : DfmQueryResponse::Error\n(DfmQueryError::StorageError)
 Client <-- Iceoryx2DfmQuery : Err(Error::Storage(msg))
 

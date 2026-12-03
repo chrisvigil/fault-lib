@@ -24,15 +24,14 @@ box "DFM Process"
 participant DiagFaultMgr
 end box
 
-ref over EC, FaultLib: [[new_enable_condition.svg New Enable Condition]]
+ref over EC, FaultLib: [[new_enable_condition.svg]] New Enable Condition
 
 == Setup ==
 
 App -> FaultLib : create_fault_monitor(["entity"], callback)
+FaultLib -> FaultLib : EnablingConditionManager.register_monitor(condition_ids, callback)
 create FaultMonitor
-FaultLib -> FaultMonitor : new(condition_ids, callback)
-FaultMonitor -> FaultLib : register_monitor()
-FaultLib -> FaultLib : EnablingConditionManager.register_monitor()
+FaultLib -> FaultMonitor : construct handle (monitor_id, manager)
 note right of FaultLib
     The FaultLib keeps locally the track which fault
     monitors are subscribing on which enabling conditions.
@@ -55,7 +54,7 @@ end note
 == Async DFM notification ==
 
 FaultLib ->> IpcWorker : mpsc::try_send(\nEnablingConditionStatusChange\n(entity, Active))
-IpcWorker ->> DiagFaultMgr : publish on "dfm/event"\n(IPC via FaultSinkApi;\ndefault: iceoryx2)
+IpcWorker ->> DiagFaultMgr : publish on "dfm/native/v3/event"\n(via ReporterTransport;\ndefault: iceoryx2)
 note right of DiagFaultMgr
     DFM is notified asynchronously so it can
     broadcast to other FaultLib instances

@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 The Contributors to Eclipse OpenSOVD (see CONTRIBUTORS) -->
 
-# Milestone B migration
+# Transport migration guide
 
-This is a source and native-wire breaking change, not a catalog or storage
-migration. Upgrade native reporter, DFM and query-client deployments together.
+This guide covers the move to middleware-neutral core types and configurable
+transport endpoints. The change breaks Rust source and native iceoryx2 wire
+compatibility. Upgrade native reporter, DFM and query-client deployments
+together. Catalogs and stored fault data need no migration.
 
 ## Bounded domain values
 

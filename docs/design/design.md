@@ -75,10 +75,10 @@ flowchart LR
     FaultDescriptor["FaultDescriptor static config"]
     FaultRecord["FaultRecord runtime data"]
     LogHook["LogHook trait"]
-    FaultSink["FaultSink trait"]
+    FaultSink["FaultSinkApi trait / library worker"]
     FaultCatalog["FaultCatalog id version descriptors"]
-    ECU_FaultCatalogue["ECU_FaultCatalogue - sum of all AppCatalogues"]
   end
+  ECU_FaultCatalogue["FaultCatalogRegistry - preloaded catalogs (DFM)"]
 
   subgraph application_code["Application / Component"]
     ComponentLogic["Component logic"]
@@ -88,9 +88,9 @@ flowchart LR
   FaultCatalog --> FaultDescriptor
   FaultDescriptor --> Reporter
   Reporter --> FaultRecord
-  Reporter -->|publish enqueue| FaultApi
-  FaultApi --> LogHook
-  FaultApi --> FaultSink
+   FaultApi -->|binds sink and catalog| Reporter
+   Reporter --> LogHook
+   Reporter -->|publish enqueue| FaultSink
   FaultSink -->|IPC transport| DFM["Diagnostic Fault Manager external"]
   ECU_FaultCatalogue -->|configuration| DFM
   FaultCatalog -. defines schema .-> FaultRecord
@@ -141,21 +141,22 @@ sequenceDiagram
     participant App as Application
     participant Reporter as Reporter
     participant FaultApi as FaultApi
-    participant Sink as FaultSink
+    participant Sink as FaultSinkApi / library worker
     participant DFM as Diagnostic Fault Manager
 
     Note over App,Reporter: Startup: Bind Reporter per fault
-    App->>Reporter: new with catalog & fault_id
-    App->>Reporter: create_record
+    App->>FaultApi: initialize with catalog
+    App->>Reporter: new(&fault_id, config)
+    App->>Reporter: create_record(stage)
     Reporter-->>App: FaultRecord
 
     Note over App,DFM: Runtime: Detect and Report Fault
   App->>App: update environment data & stage
     App->>Reporter: publish
-    Reporter->>FaultApi: publish
-    FaultApi->>FaultApi: log via log-sink
-    FaultApi->>Sink: enqueue non-blocking
-    Sink-->>FaultApi: Result
+    Reporter->>Reporter: apply reporter debounce
+    Reporter->>Sink: enqueue non-blocking (unless suppressed)
+    Sink-->>Reporter: Result
+    Reporter->>Reporter: log accepted/error result via LogHook
     Sink--)DFM: send to DFM via IPC
     Note right of DFM: Debounce & policies
 ```
@@ -168,9 +169,9 @@ Here's how a component ends up talking to the library:
 
 1. Build a `FaultCatalog` using `FaultCatalogBuilder`.  The builder accepts a `FaultCatalogConfig` struct, a JSON string, or a JSON file path.  Each `FaultDescriptor` is a plain struct literal with fields for ID, name, category, severity, compliance tags, and optional debounce/reset policies.
 2. Initialise the singleton `FaultApi` once via `FaultApi::new(catalog)` (or `try_new` for the fallible variant).  This creates the IPC sink to the DFM and stores the catalog in process-global state.  Optionally register a `LogHook` via `FaultApi::set_log_hook(hook)` before creating reporters.
-3. Create one `Reporter` per fault ID using `Reporter::new(&fault_id, config)` (via the `ReporterApi` trait).  Each reporter looks up its descriptor in the global catalog and binds the IPC sink — callers never handle the sink directly.
+3. Create one `Reporter` per fault ID using `Reporter::new(&fault_id, config)?` (via the `ReporterApi` trait). Each reporter looks up its descriptor in the global catalog and binds the sink; construction returns an error if the descriptor or initialized API is unavailable.
 4. At runtime, create a `FaultRecord` from the bound reporter: `reporter.create_record(LifecycleStage::Failed)`.  The lifecycle stage is set at creation and the timestamp is captured automatically.
-5. Publish the record via the bound reporter: `reporter.publish("service/path", record)`.  This enqueues the record to the IPC sink and is non-blocking for the caller.
+5. Publish the record via the bound reporter: `reporter.publish("entity/path", record)`. The path is the DFM catalog lookup key, not a middleware service name. Unless reporter debounce suppresses it, this attempts a non-blocking enqueue; success does not acknowledge DFM receipt or persistence.
 
 Each `FaultRecord` contains only runtime data (id, time, source, lifecycle_phase, lifecycle_stage, env_data). All static configuration (name, severity, compliance, debounce, reset, etc.) lives in the `FaultDescriptor` held by the `Reporter` and is not sent over IPC.
 
@@ -182,10 +183,10 @@ Additional reasons include: different failure domains (IPC vs logging), differen
 - **Builder-based catalogs + runtime config:** Components build `FaultCatalog` via `FaultCatalogBuilder` (from a `FaultCatalogConfig`, JSON string, or JSON file).  The DFM loads the same artifact so policy changes land via config updates instead of a rebuild.
 - **Minimal runtime records:** `FaultRecord` contains only runtime-mutable data. All static configuration (descriptor, debounce, compliance, etc.) is held by the `Reporter` and not sent over IPC.
 - **Explicit lifecycle states (test-centric):** `LifecycleStage` uses `NotTested`, `PreFailed`, `Failed`, `PrePassed`, `Passed` to track raw test outcomes and debounce stabilization. DTC lifecycle (pending, confirmed, aging) is not represented here; it is derived by the DFM from these stages.
-- **Complete transport separation:** `common` owns neutral bounded domain types and paired endpoint traits; worker factories select reporting endpoints and an independent optional query service. The optional `fault_transport_iceoryx2` crate owns native DTOs, codecs and resources; iceoryx2 remains the default. Core-only builds resolve no native packages. Reporting/lifecycle semantics are unchanged; container identities and native wire names are breaking changes. See [transport integration](transport.md) and [migration](milestone-b-migration.md).
-- **Non-blocking publish path:** `Reporter::publish` enqueues the record to the `FaultSinkApi` and returns immediately; it does not block on DFM or transport.
-- **Declarative policies:** Debounce and aging (reset) logic ride on enums (`DebounceMode`, `ResetTrigger`) to handle typical cases. Debounce variants: `CountWithinWindow { min_count, window }`, `HoldTime { duration }`, `EdgeWithCooldown { cooldown }`, `CountThreshold { min_count }`. Reset triggers: `OperationCycles { kind, min_cycles, cycle_ref }`, `StableFor(duration)`, `ToolOnly`. `cycle_ref` links the aging policy to a concrete cycle counter identity (e.g. `"ignition.main"`, `"drive.standard"`) so the DFM can correlate counts from different domains. Clarification: Debouncing can occur in Fault Lib and/or DFM (if central aggregation needed) while aging (reset) is performed in DFM.
-- **Panic on missing descriptors:** If a caller asks for a fault that isn't in the catalog we `expect(...)` and crash. That flushes out drift early, so production flows should generate the catalog and component code together.
+- **Complete transport separation:** `common` owns neutral bounded domain types and paired endpoint traits; worker factories select reporting endpoints and an independent optional query service. The optional `fault_transport_iceoryx2` crate owns native DTOs, codecs and resources; iceoryx2 remains the default. Core-only builds resolve no native packages. Reporting/lifecycle semantics are unchanged; container identities and native wire names are breaking changes. See [transport integration](transport.md) and the [transport migration guide](transport-migration.md).
+- **Non-blocking publish path:** With the library sink, `Reporter::publish` does not wait for DFM or transport; it attempts a bounded local enqueue after debounce. A user-supplied `LogHook` runs synchronously and can delay the call.
+- **Declarative policies:** Debounce and aging (reset) logic ride on enums (`DebounceMode`, `ResetTrigger`) to handle typical cases. Debounce variants: `CountWithinWindow { min_count, window }`, `HoldTime { duration }`, `EdgeWithCooldown { cooldown }`. Reset triggers: `PowerCycles(u32)`, `OperationCycles { min_cycles, cycle_ref }`, `StableFor(duration)`, `ToolOnly`. `cycle_ref` identifies a named operation-cycle counter. Debouncing can occur in FL and/or DFM; DFM applies `manager_side_reset` for aging.
+- **Errors on missing descriptors:** `Reporter::new` returns `ReporterError::FaultIdNotFound` for an ID absent from the catalog; the library does not panic for that case. Callers decide how to handle the error.
 
 ## Open Topics
 
@@ -214,5 +215,5 @@ Open Topics to be addressed during development:
     application, (b) sourced from a configurable `TimeProvider` trait inside
     fault-lib, or (c) a combination (library default + optional override per
     report)? The chosen approach must work across IPC boundaries (`IpcTimestamp`
-    is already `#[repr(C)]` and time-source agnostic).
+     is a middleware-neutral, time-source-agnostic domain type, not a native wire layout).
   - **Decision owner:** Project architect / platform team.

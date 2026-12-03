@@ -23,6 +23,16 @@ Diagonostic Fault Library.
    :depth: 4
    :local:
 
+Guides
+------
+
+.. toctree::
+   :maxdepth: 1
+
+   design/design
+   design/transport
+   design/transport-migration
+
 
 
 Abbreviations
@@ -97,14 +107,15 @@ DFM shall still provide mechanism which allow the FL client to register new faul
    Do we need a mechanism to remove from DFM a fault in case it is not tested any more ? What the SOVD standard is expecting ?
 
 .. note::
-   TBD:
-   How the fault catalog shall be looks like (generated code ? , json file (probably)), and be shared between DFM and FL
+   Catalogs can be built from a configuration struct, JSON string, or JSON file.
+   DFM must preload the same catalog; initialization verifies its digest, not its content upload.
 
 
 Use cases
 ---------
 
-Following usecases are valid for the S-CORE application using the Fault Library:
+The following are intended use cases for S-CORE applications; dynamic fault registration
+and callbacks for SOVD fault-handling actions are not implemented:
 
 - registering new fault in the system
    - depending on car configuration variant, enabled features etc. the number of faults detected and reported by the app can change
@@ -120,7 +131,9 @@ Following usecases are valid for the S-CORE application using the Fault Library:
 - react to change in the enabling conditions (some tests could be impossible to be process when enabling conditions are not fulfilled)
 - provide interface to the user which allow to provide additional environmental data to be stored with the fault
 
-Following usecases applies for the Fault Library (FL) and Diagnostic Fault Manager (DFM):
+The following are intended use cases for FL and DFM. Catalogs are currently preloaded;
+test-restart and fault-clear notifications to FL are not implemented, and condition
+statuses are not automatically attached to fault records:
 
 - validate the consistency of the fault catalog shared between DFM and FL
 - DFM maintain global fault catalog based on the information from each FL
@@ -201,7 +214,7 @@ MVP
 Scope
 ~~~~~
 
-The MVP shall provide following functionality and features:
+The original MVP scope was the following (the current implementation also handles enabling conditions):
 
 - 2 test apps which can report faults to the Diagnostic Fault Manager over IPC
 - in the first step no enabling conditions handling
@@ -214,20 +227,21 @@ Design
 FaultCatalog
 ^^^^^^^^^^^^
 
-The FaultCatalog module will read, validate the catalog configuration json file and create collection of available Faults with their properties.
-Later on it will calculate the hashsum over the catalog and verify if the Diagnostic Fault Manager usees the same catalog.
-If not, the Diagnostic Fault Manager will copy the FaultCatalog from the FL and update local copy (TBD: shoul DFM simply share FaultCatalog with FL ?)
+The FaultCatalog module reads and validates catalog configuration and creates a collection of available faults with their properties.
+It calculates a digest over canonical catalog JSON; FaultApi initialization verifies it against the catalog preloaded by DFM.
+Unknown catalogs and mismatched digests fail initialization; DFM does not copy the catalog from FL.
 
 
 Fault
 ^^^^^
 
-The struct containing unique ID bound to the full fault property description in the Fault Catalog. The Fault-Lib will transfer to the DFM only this ID
-to inform about fault status. All other information needed by SOVD server will be read by the DFM from Fault Catalog.
+The FaultDescriptor contains a unique ID and static fault properties in the catalog. FL sends a FaultRecord containing the ID,
+timestamp, source, lifecycle phase/stage, and environmental data, together with an entity path. DFM resolves static properties from its catalog.
 
 Diagnostic Entity
 ^^^^^^^^^^^^^^^^^
-Keeps the information abut the SOVD entity to which the reported fault belongs. This is open topic. Unclear how the SOVD entities shall be managed and linked to the faults.
+ReporterConfig carries a SourceId, and publish takes an entity path. DFM uses that path as the catalog lookup key.
+Broader management of SOVD entities remains an open topic.
 
 
 
@@ -254,7 +268,7 @@ Project Layout
 
 The module template includes the following top-level structure:
 
-- `src/`: Main C++/Rust sources
+- `src/`: Main Rust sources
 - `tests/`: Unit and integration tests
 - `examples/`: Usage examples
 - `docs/`: Documentation using `docs-as-code`
@@ -287,7 +301,7 @@ Example:
 
    PROJECT_CONFIG = {
        "asil_level": "QM",
-       "source_code": ["cpp", "rust"]
+       "source_code": ["rust"]
    }
 
 This enables conditional behavior (e.g., choosing `clang-tidy` for C++ or `clippy` for Rust).

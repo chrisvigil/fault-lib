@@ -16,7 +16,7 @@
                 <mxCell id="18" style="edgeStyle=none;html=1;startArrow=classic;startFill=1;" parent="1" source="2" target="5" edge="1">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="2" value="FaultMgrClient" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
+                <mxCell id="2" value="FaultSinkApi" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
                     <mxGeometry x="330" y="490" width="90" height="80" as="geometry"/>
                 </mxCell>
                 <mxCell id="4" value="Fault Lib" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
@@ -50,7 +50,7 @@
                 <mxCell id="17" style="edgeStyle=none;html=1;startArrow=classic;startFill=1;" parent="1" source="16" target="2" edge="1">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="16" value="Fault Monitor" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
+                <mxCell id="16" value="Reporter" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
                     <mxGeometry x="330" y="380" width="90" height="60" as="geometry"/>
                 </mxCell>
                 <mxCell id="19" value="Enabling&lt;div&gt;&lt;span style=&quot;color: rgb(63, 63, 63); background-color: transparent;&quot;&gt;Condition&lt;/span&gt;&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
@@ -114,10 +114,10 @@
                 <mxCell id="40" value="Fault Catalog&lt;div&gt;Cfg&lt;/div&gt;" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;" parent="1" vertex="1">
                     <mxGeometry x="630" y="680" width="60" height="30" as="geometry"/>
                 </mxCell>
-                <mxCell id="41" value="Fault" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
+                <mxCell id="41" value="Fault&lt;div&gt;Descriptor&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
                     <mxGeometry x="560" y="380" width="70" height="60" as="geometry"/>
                 </mxCell>
-                <mxCell id="42" value="Daignostic&lt;div&gt;Entity&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
+                <mxCell id="42" value="Catalog&lt;div&gt;ID&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;" parent="1" vertex="1">
                     <mxGeometry x="650" y="380" width="70" height="60" as="geometry"/>
                 </mxCell>
             </root>

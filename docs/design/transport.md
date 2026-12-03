@@ -158,6 +158,6 @@ owner, `common::transport`; both facades re-export them.
   `dfm_lib_query_native` and matching adapter targets have real dependency lists.
 
 The standalone consumer and graph tests prove native-free builds without relying
-on workspace feature unification. See [migration examples](milestone-b-migration.md).
+on workspace feature unification. See the [transport migration guide](transport-migration.md).
 S-CORE and uProtocol implementations, runtime multi-backend selection and stronger
 delivery guarantees remain out of scope.
