@@ -73,7 +73,7 @@ mod tests {
                 .unwrap()
                 .recv_timeout(TIMEOUT)
                 .unwrap();
-            self.notifications.notify(notification.clone());
+            self.notifications.notify(&notification);
             notification
         }
     }

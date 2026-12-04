@@ -222,8 +222,8 @@ iceoryx2 can bring it back into the build.
    The sink owns its queue and any delivery retries. Report and condition
    enqueue operations must return promptly. `SinkError::QueueFull` means the
    sink did not accept the event; successful enqueue does not confirm delivery.
-4. Forward incoming condition notifications to `ConditionNotifications::notify`
-   from the backend's receive loop. The handle updates local state and invokes
+4. Call `notifications.notify(&notification)` from the backend's receive loop.
+   The handle updates local state and invokes
    matching monitors on the calling thread only when the status changes; it
    does not send the notification back to the DFM.
 

@@ -3,11 +3,11 @@
 
 #![allow(clippy::unwrap_used)]
 
+extern crate alloc;
+
+use alloc::sync::Arc;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use std::{
-    sync::{Arc, Barrier},
-    thread,
-};
+use std::{sync::Barrier, thread};
 
 use common::{catalog::FaultCatalogBuilder, fault::FaultRecord, sink_error::SinkError};
 use fault_lib::{FaultApi, FaultSinkApi, api::InitError};

@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::time::{Duration, Instant};
-use std::{sync::mpsc, thread};
+use core::time::Duration;
+use std::{sync::mpsc, thread, time::Instant};
 
 use common::{
     EnablingConditionNotification, EnablingConditionStatus, SourceId,

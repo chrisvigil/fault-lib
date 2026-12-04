@@ -3,7 +3,10 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::sync::{Arc, Mutex};
+extern crate alloc;
+
+use alloc::sync::Arc;
+use std::sync::Mutex;
 
 use common::{
     catalog::FaultCatalogBuilder,
@@ -81,13 +84,13 @@ fn failed_initialization_can_retry_and_only_current_notifications_are_delivered(
         id: to_static_short_string("remote").unwrap(),
         status: EnablingConditionStatus::Active,
     };
-    stale_notifications.unwrap().notify(notification.clone());
+    stale_notifications.unwrap().notify(&notification);
     assert_eq!(FaultApi::get_enabling_condition_status("remote"), None);
-    notifications.notify(notification.clone());
-    notifications.notify(notification.clone());
+    notifications.notify(&notification);
+    notifications.notify(&notification);
     assert_eq!(*statuses.lock().unwrap(), [EnablingConditionStatus::Active]);
     drop(monitor);
-    notifications.notify(EnablingConditionNotification {
+    notifications.notify(&EnablingConditionNotification {
         status: EnablingConditionStatus::Inactive,
         ..notification
     });

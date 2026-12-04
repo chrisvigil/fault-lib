@@ -375,6 +375,8 @@ impl<S: SovdFaultStateStorage> FaultRecordProcessor<S> {
         &self.cycle_tracker
     }
 
+    // Both builds use the historical display form, which escapes control bytes.
+    #[allow(clippy::unnecessary_to_owned)]
     pub fn check_hash_sum(&self, path: &LongString, hash_sum: &Sha256Vec) -> bool {
         if let Some(catalog) = self.catalog_registry.get(&path.to_string()) {
             let ret = catalog.config_hash() == hash_sum.to_vec();

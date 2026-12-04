@@ -409,7 +409,7 @@ impl IpcWorker {
                         "Received EC notification: {} -> {:?}",
                         notification.id, notification.status
                     );
-                    self.notifications.notify(notification.clone());
+                    self.notifications.notify(notification);
                 }
                 Ok(None) => break,
                 Err(e) => {

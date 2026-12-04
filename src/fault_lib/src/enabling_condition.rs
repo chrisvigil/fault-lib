@@ -52,7 +52,7 @@ impl ConditionNotifications {
 
     /// Update local condition state and dispatch a changed status to monitors
     /// on the calling thread. This does not send an event back to the DFM.
-    pub fn notify(&self, notification: EnablingConditionNotification) {
+    pub fn notify(&self, notification: &EnablingConditionNotification) {
         if let Some(manager) = self.0.upgrade() {
             manager.handle_remote_notification(&notification.id, notification.status);
         }
