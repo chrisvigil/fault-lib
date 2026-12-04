@@ -10,11 +10,6 @@
  * https://www.apache.org/licenses/LICENSE-2.0
  */
 
-#[cfg(not(feature = "iceoryx2"))]
-pub(crate) use crate::bounded::{
-    BoundedString as DomainString, BoundedStringError as StringModificationError,
-    BoundedVec as DomainVec,
-};
 #[cfg(feature = "iceoryx2")]
 use iceoryx2::prelude::ZeroCopySend;
 #[cfg(feature = "iceoryx2")]
@@ -23,6 +18,11 @@ pub(crate) use iceoryx2_bb_container::{
     vector::StaticVec as DomainVec,
 };
 
+#[cfg(not(feature = "iceoryx2"))]
+pub(crate) use crate::bounded::{
+    BoundedString as DomainString, BoundedStringError as StringModificationError,
+    BoundedVec as DomainVec,
+};
 use crate::{enabling_condition::EnablingConditionStatus, fault::FaultRecord};
 
 /// IPC-safe fixed-size string (64 bytes).

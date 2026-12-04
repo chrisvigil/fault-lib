@@ -51,7 +51,7 @@ mod tests {
 
     /// Test helper function - creates the test fault catalog configuration structure
     ///
-    /// # Attention Any change in this function shall also be reflected in the `./tests/ivi_fault_catalog.json` file
+    /// Keep this configuration in sync with `tests/data/ivi_fault_catalog.json`.
     ///
     /// # Returns
     ///

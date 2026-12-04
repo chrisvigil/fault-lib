@@ -423,7 +423,8 @@ fn fault_id_to_code(fault_id: &fault::FaultId) -> String {
         fault::FaultId::Text(t) => t.to_string(),
         fault::FaultId::Uuid(u) => {
             format!(
-                "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:\
+                 02x}{:02x}{:02x}{:02x}",
                 u[0],
                 u[1],
                 u[2],

@@ -3,8 +3,9 @@
 
 //! Middleware-independent, inline bounded values.
 
-use arrayvec::{ArrayString, ArrayVec};
 use core::{fmt, ops::Deref, slice};
+
+use arrayvec::{ArrayString, ArrayVec};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Rejected growth; the previous value remains unchanged.

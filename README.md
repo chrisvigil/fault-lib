@@ -81,14 +81,16 @@ bazel build //src/...
 Start the Diagnostic Fault Manager (DFM):
 
 ```sh
-cargo run -p dfm_lib --example dfm
+cargo run -p dfm_bin -- \
+  --catalog-dir src/fault_lib/tests/data \
+  --storage-dir target/dfm-example-state
 ```
 
-The `dfm` process uses hardcoded fault catalogs matching the JSON files in
-`src/fault_lib/tests/data/`.  When ready you will see:
+The DFM loads the JSON catalogs from `src/fault_lib/tests/data/` and stays
+running. Wait for the worker to start listening:
 
 ```
-[INFO  dfm_lib::fault_lib_communicator] FaultLibCommunicator listening...
+INFO dfm_lib::dfm_loop: DFM transport listening...
 ```
 
 In a **separate terminal**, start a reporter application:
@@ -117,8 +119,8 @@ bazel test //...
 
 #### Integration Tests
 
-The `tests/integration/` crate contains a comprehensive end-to-end test suite
-exercising the full fault-lib - DFM - SOVD pipeline **without IPC**:
+The `tests/integration/` crate tests the fault-lib → DFM → SOVD pipeline
+in process and over native IPC:
 
 | Module | What it covers |
 |--------|----------------|

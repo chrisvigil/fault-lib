@@ -18,7 +18,7 @@
 //!
 //! The default `iceoryx2` feature supplies reporting and remote query IPC.
 //! With default features disabled, use
-//! [`DiagnosticFaultManager::with_transport`](diagnostic_fault_manager::DiagnosticFaultManager::with_transport)
+//! [`with_transport`](diagnostic_fault_manager::DiagnosticFaultManager::with_transport)
 //! and the in-process [`DirectDfmQuery`].
 //!
 //! ## Key components
@@ -27,7 +27,7 @@
 //! |--------|----------------|
 //! | [`diagnostic_fault_manager`] | Top-level orchestrator that wires sub-components together |
 //! | [`transport`] | [`DfmTransport`] trait — pluggable IPC abstraction |
-//! | [`fault_record_processor`] | Incoming record handling: debounce, hash verification, lifecycle transitions |
+//! | [`fault_record_processor`] | Debounce, catalog verification, and fault lifecycle |
 //! | [`aging_manager`] | Evaluates aging/reset policies (operation-cycle or time-based) |
 //! | [`operation_cycle`] | Tracks named operation cycles (ignition, drive, power) |
 //! | [`fault_catalog_registry`] | In-memory registry of catalogs received during handshake |

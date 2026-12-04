@@ -31,11 +31,6 @@ use alloc::sync::Arc;
 use core::sync::atomic::Ordering;
 use core::{sync::atomic::AtomicBool, time::Duration};
 
-use crate::{
-    dfm_loop, enabling_condition_registry::EnablingConditionRegistry,
-    fault_record_processor::FaultRecordProcessor, query_server::DfmQueryServer,
-    sovd_fault_storage::SovdFaultStateStorage, transport::DfmTransport,
-};
 use common::{
     enabling_condition::EnablingConditionNotification,
     ipc_service_name::{
@@ -51,6 +46,12 @@ use iceoryx2::{
     node::NodeBuilder,
     port::{publisher::Publisher, subscriber::Subscriber},
     prelude::{Node, NodeName, ServiceName},
+};
+
+use crate::{
+    dfm_loop, enabling_condition_registry::EnablingConditionRegistry,
+    fault_record_processor::FaultRecordProcessor, query_server::DfmQueryServer,
+    sovd_fault_storage::SovdFaultStateStorage, transport::DfmTransport,
 };
 
 const DIAGNOSTIC_FAULT_MANAGER_LISTENER_NODE_NAME: &str = "fault_listener_node";
