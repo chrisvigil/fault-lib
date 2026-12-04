@@ -9,7 +9,7 @@
 ' https://www.apache.org/licenses/LICENSE-2.0
 
 @startuml
-title Enabling Condition : cross-app status notifications
+title Enabling Condition : cross-app status notifications (default iceoryx2)
 skinparam ParticipantPadding 20
 
 box "App1 Process"
@@ -26,6 +26,7 @@ end box
 
 box "App2 Process"
 participant "IpcWorker2" as IW2
+participant ConditionNotifications
 participant FaultLib2
 participant FaultMonitor
 participant App2
@@ -34,21 +35,16 @@ end box
 == Setup ==
 
 App2 -> FaultLib2 : create_fault_monitor(["entity"], callback)
-create FaultMonitor
-FaultLib2 -> FaultMonitor : new(condition_ids, callback)
-FaultMonitor -> FaultLib2 : register_monitor()
 FaultLib2 -> FaultLib2 : EnablingConditionManager.register_monitor()
+create FaultMonitor
+FaultLib2 -> FaultMonitor : construct handle
 note right of FaultLib2
     The FaultLib keeps locally the track which fault
     monitors are subscribing on which enabling conditions.
     Monitors are auto-unregistered when dropped (RAII).
 
-    **Process crash**: FaultMonitor uses Drop for cleanup,
-    so a process crash bypasses unregistration. Currently
-    the DFM does not implement dead-publisher detection -
-    stale monitor registrations remain until DFM restart.
-    //TODO: add dead-publisher detection to DfmTransport//
-    //trait and clean up stale registrations on crash.//
+    Monitors are local to the application. The DFM
+    tracks condition statuses and does not track monitors.
 end note
 
 == Status Reporting ==
@@ -65,11 +61,13 @@ note right of IW2
     subscriber in its main loop
     (recv_timeout 50ms cycle).
 end note
-IW2 -> FaultLib2 : EnablingConditionManager\n.handle_remote_notification()
+IW2 -> ConditionNotifications : notify(notification)
+ConditionNotifications -> FaultLib2 : update local state if changed
 FaultMonitor <- FaultLib2 : callback.on_condition_change(entity, Active)
 App2 <- FaultMonitor : on_condition_change(entity, Active)
 note right of FaultMonitor
     Applications are notified when
-    enabling condition status changes
+    enabling condition status changes.
+    No event is sent back to DFM.
 end note
 @enduml

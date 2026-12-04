@@ -75,7 +75,7 @@ flowchart LR
     FaultDescriptor["FaultDescriptor static config"]
     FaultRecord["FaultRecord runtime data"]
     LogHook["LogHook trait"]
-    FaultSink["FaultSink trait"]
+    FaultSink["FaultSinkApi"]
     FaultCatalog["FaultCatalog id version descriptors"]
     ECU_FaultCatalogue["ECU_FaultCatalogue - sum of all AppCatalogues"]
   end
@@ -88,10 +88,10 @@ flowchart LR
   FaultCatalog --> FaultDescriptor
   FaultDescriptor --> Reporter
   Reporter --> FaultRecord
-  Reporter -->|publish enqueue| FaultApi
-  FaultApi --> LogHook
-  FaultApi --> FaultSink
-  FaultSink -->|IPC transport| DFM["Diagnostic Fault Manager external"]
+  FaultApi -->|binds catalog and sink| Reporter
+  Reporter --> LogHook
+  Reporter -->|publish enqueue| FaultSink
+  FaultSink -->|reporting backend| DFM["Diagnostic Fault Manager external"]
   ECU_FaultCatalogue -->|configuration| DFM
   FaultCatalog -. defines schema .-> FaultRecord
 
@@ -141,21 +141,27 @@ sequenceDiagram
     participant App as Application
     participant Reporter as Reporter
     participant FaultApi as FaultApi
-    participant Sink as FaultSink
+    participant Sink as FaultSinkApi
     participant DFM as Diagnostic Fault Manager
 
     Note over App,Reporter: Startup: Bind Reporter per fault
-    App->>Reporter: new with catalog & fault_id
-    App->>Reporter: create_record
+    App->>FaultApi: try_new or try_new_with_sink
+    FaultApi->>Sink: check_fault_catalog
+    Sink->>DFM: verify candidate catalog ID and digest
+    DFM-->>Sink: verification result
+    Sink-->>FaultApi: result
+    FaultApi-->>App: installed only after successful verification
+    App->>Reporter: new(&fault_id, config)
+    App->>Reporter: create_record(stage)
     Reporter-->>App: FaultRecord
 
     Note over App,DFM: Runtime: Detect and Report Fault
   App->>App: update environment data & stage
     App->>Reporter: publish
-    Reporter->>FaultApi: publish
-    FaultApi->>FaultApi: log via log-sink
-    FaultApi->>Sink: enqueue non-blocking
-    Sink-->>FaultApi: Result
+    Reporter->>Reporter: apply reporter debounce
+    Reporter->>Sink: enqueue non-blocking, unless suppressed
+    Sink-->>Reporter: enqueue result
+    Reporter->>Reporter: invoke optional log hook
     Sink--)DFM: send to DFM via IPC
     Note right of DFM: Debounce & policies
 ```
@@ -176,6 +182,76 @@ Each `FaultRecord` contains only runtime data (id, time, source, lifecycle_phase
 
 Separate traits are used for logging and fault reporting mainly due to separation of concerns (transport to DFM vs. observability (logging)).
 Additional reasons include: different failure domains (IPC vs logging), different performance expectations, user-control and clarity (maybe a logging system is already used directly by the user) and cleaner mocking of transport (just mock `FaultSinkApi` trait).
+
+## Using a custom reporting backend
+
+With the default `iceoryx2` Cargo feature enabled, `FaultApi::try_new(catalog)`
+and `DiagnosticFaultManager::new(storage, registry)` use iceoryx2. The native
+query server is enabled by `DiagnosticFaultManager::with_query_server`. The
+default build retains the existing shared-memory payloads and service names.
+
+To build without iceoryx2, disable default features on each of the libraries
+you depend on. These paths are relative to the example's `Cargo.toml`:
+
+```toml
+[dependencies]
+common = { path = "../../../src/common", default-features = false }
+fault_lib = { path = "../../../src/fault_lib", default-features = false }
+dfm_lib = { path = "../../../src/dfm_lib", default-features = false }
+```
+
+In Bazel, build against the usual library labels with `--//:iceoryx2=false`.
+The portable build retains `common`'s bounded strings and vectors by name and
+preserves catalog JSON and digests. Shared code should use `common`'s conversion
+helpers. Cargo unifies dependencies' features; another dependency that enables
+iceoryx2 can bring it back into the build.
+
+1. Preload the DFM's catalog. Start it with
+   `DiagnosticFaultManager::with_transport(storage, registry, None, false, make_transport)`.
+   The factory constructs a `DfmTransport` on the DFM worker thread. It
+   receives diagnostic events and returns catalog verdicts and condition
+   notifications over your backend.
+2. On the application side, call `FaultApi::try_new_with_sink(catalog, make_sink)`.
+   The sink factory receives `&FaultCatalog` and a `ConditionNotifications`
+   handle. The sink should retain the candidate catalog ID and digest for
+   `check_fault_catalog`, which runs before the API installs the sink or makes
+   the catalog globally visible. Return `Ok(false)` if the DFM rejects the
+   catalog and an error if the transport fails. Initialization can be retried
+   after failure.
+3. Use `Reporter::new`, `create_record`, and `publish` as in the default build.
+   The sink owns its queue and any delivery retries. Report and condition
+   enqueue operations must return promptly. `SinkError::QueueFull` means the
+   sink did not accept the event; successful enqueue does not confirm delivery.
+4. Forward incoming condition notifications to `ConditionNotifications::notify`
+   from the backend's receive loop. The handle updates local state and invokes
+   matching monitors on the calling thread only when the status changes; it
+   does not send the notification back to the DFM.
+
+```mermaid
+sequenceDiagram
+    participant DFM as DFM and DfmTransport
+    participant Sink as Custom sink receive loop
+    participant Handle as ConditionNotifications
+    participant Monitor as FaultMonitor callback
+    DFM-->>Sink: changed condition status
+    Sink->>Handle: notify(notification)
+    Handle->>Monitor: call if the local status changed
+```
+
+Use `dfm.query_api()` for in-process SOVD queries in either build. The native
+query client/server are available only with `iceoryx2`. Pass `false` for
+`enable_query_server` when using `with_transport` in a portable build.
+
+The [standalone custom sink example](https://github.com/eclipse-opensovd/fault-lib/tree/main/tests/fixtures/custom_sink)
+implements both traits using bounded in-process channels. It exercises catalog
+rejection and retry, fault reporting, direct queries, and a remote condition
+notification. Run it from the repository root:
+
+```bash
+cargo test --locked --manifest-path tests/fixtures/custom_sink/Cargo.toml
+python3 tools/check_transport_dependencies.py
+bazel test --//:iceoryx2=false //tests/fixtures/custom_sink:tests
+```
 
 ## Design Decisions & Trade-offs
 

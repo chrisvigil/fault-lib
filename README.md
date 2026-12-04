@@ -48,13 +48,16 @@ fault-lib/
 | Crate | Description |
 |-------|-------------|
 | `common` | Foundational types shared by reporters and DFM: `FaultId`, `FaultRecord`, `FaultCatalog`, `DebounceMode`, compliance tags, IPC timestamps. |
-| `fault_lib` | **Reporter-side API.** Applications use `Reporter` to publish fault records to DFM via iceoryx2 IPC. Includes enabling-condition guards and builder-pattern catalog configuration. |
+| `fault_lib` | **Reporter-side API.** Applications use `Reporter` to publish fault records to the DFM. iceoryx2 is the default transport; applications can also install their own `FaultSinkApi`. Includes enabling conditions and catalog configuration. |
 | `dfm_lib` | **Diagnostic Fault Manager.** Receives records via `FaultRecordProcessor`, manages lifecycle state, persists to KVS (`KvsSovdFaultStateStorage`), and exposes faults through `SovdFaultManager`. |
 | `xtask` | Developer automation tasks (e.g., code generation helpers). |
 
 ---
 
 ## 🚀 Getting Started
+
+`FaultApi::try_new(catalog)` selects the default iceoryx2 backend. To supply
+your own sink and DFM transport, see [Using a custom reporting backend](docs/design/design.md#using-a-custom-reporting-backend).
 
 ### 1️⃣ Clone the Repository
 
@@ -184,7 +187,7 @@ bazel test //:copyright.check
 To run a live preview of the documentation locally:
 
 ```sh
-bazel run //docs:live_preview
+bazel run //:live_preview
 ```
 
 ---

@@ -46,10 +46,7 @@ myst_enable_extensions = ["colon_fence"]
 myst_heading_anchors = 3
 
 exclude_patterns = [
-    # The following entries are not required when building the documentation via 'bazel
-    # build //docs:docs', as that command runs in a sandboxed environment. However, when
-    # building the documentation via 'bazel run //docs:incremental' or esbonio, these
-    # entries are required to prevent the build from failing.
+    # Keep local outputs out of the incremental build and editor preview.
     "bazel-*",
     ".venv_docs",
 ]
