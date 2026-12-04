@@ -10,6 +10,24 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
+NATIVE_FEATURES = select({
+    "//:with_iceoryx2": ["iceoryx2"],
+    "//conditions:default": [],
+})
+
+NATIVE_DEPS = select({
+    "//:with_iceoryx2": [
+        "@score_fault_lib_crates//:iceoryx2",
+        "@score_fault_lib_crates//:iceoryx2-bb-container",
+    ],
+    "//conditions:default": [],
+})
+
+NATIVE_ONLY = select({
+    "//:with_iceoryx2": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
 filegroup(
     name = "fault_lib_srcs",
     srcs = glob(["src/**/*.rs"]),
@@ -18,38 +36,35 @@ filegroup(
 rust_library(
     name = "fault_lib",
     srcs = [":fault_lib_srcs"],
+    crate_features = NATIVE_FEATURES,
     crate_name = "fault_lib",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//src/common",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:sha2",
         "@score_fault_lib_crates//:thiserror",
-    ],
+    ] + NATIVE_DEPS,
 )
 
 # Library variant with test utilities exposed (for example binaries).
 rust_library(
     name = "fault_lib_testutils",
     srcs = [":fault_lib_srcs"],
-    crate_features = ["testutils"],
+    crate_features = ["testutils"] + NATIVE_FEATURES,
     crate_name = "fault_lib",
     edition = "2024",
     deps = [
         "//src/common",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:sha2",
         "@score_fault_lib_crates//:thiserror",
-    ],
+    ] + NATIVE_DEPS,
 )
 
 # IPC integration tests are guarded by `#[serial(ipc)]` from the serial_test
@@ -58,6 +73,7 @@ rust_library(
 rust_test(
     name = "tests",
     srcs = [":fault_lib_srcs"],
+    crate_features = NATIVE_FEATURES,
     data = glob(["tests/data/**"]),
     edition = "2024",
     env = {
@@ -66,8 +82,6 @@ rust_test(
     deps = [
         "//src/common",
         "@score_fault_lib_crates//:tracing-subscriber",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:mockall",
         "@score_fault_lib_crates//:serde",
@@ -75,20 +89,19 @@ rust_test(
         "@score_fault_lib_crates//:serial_test",
         "@score_fault_lib_crates//:sha2",
         "@score_fault_lib_crates//:thiserror",
-    ],
+    ] + NATIVE_DEPS,
 )
 
 rust_binary(
     name = "tst_app",
     srcs = ["examples/tst_app.rs"],
     edition = "2024",
+    target_compatible_with = NATIVE_ONLY,
     deps = [
         ":fault_lib",
         "//src/common",
         "@score_fault_lib_crates//:clap",
         "@score_fault_lib_crates//:tracing-subscriber",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
     ],
 )
@@ -110,11 +123,11 @@ rust_binary(
     name = "catalog_and_reporter",
     srcs = ["examples/catalog_and_reporter.rs"],
     edition = "2024",
+    target_compatible_with = NATIVE_ONLY,
     deps = [
         ":fault_lib_testutils",
         "//src/common",
         "@score_fault_lib_crates//:tracing-subscriber",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",

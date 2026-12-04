@@ -12,6 +12,17 @@
 // Re-export utility functions from common for backward compatibility.
 pub use common::types::{to_static_long_string, to_static_short_string};
 
+/// Build the macro's compliance vector without requiring a native extension trait.
+#[doc(hidden)]
+#[must_use]
+pub fn descriptor_compliance(
+    tags: &[common::fault::ComplianceTag],
+) -> common::fault::ComplianceVec {
+    // The macro has always retained only the first eight tags.
+    let tags = tags.get(..8).unwrap_or(tags);
+    common::fault::ComplianceVec::try_from(tags).unwrap_or_default()
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __fault_descriptor_option {
@@ -44,19 +55,9 @@ macro_rules! __fault_descriptor_optional_summary {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __fault_descriptor_compliance_vec {
-    // No compliance tags => empty ComplianceVec
-    () => {{
-        let v: common::fault::ComplianceVec = common::fault::ComplianceVec::new();
-        v
-    }};
-    // One or more tags => fill the ComplianceVec
-    ($($ctag:expr),+ $(,)?) => {{
-        let mut v: common::fault::ComplianceVec = common::fault::ComplianceVec::new();
-        $(
-            v.push($ctag);
-        )+
-        v
-    }};
+    ($($ctag:expr),* $(,)?) => {
+        $crate::utils::descriptor_compliance(&[$($ctag),*])
+    };
 }
 
 #[macro_export]

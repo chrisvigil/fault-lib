@@ -20,7 +20,7 @@
 //!
 //! The DFM is generic over both the storage backend
 //! ([`SovdFaultStateStorage`]) and the IPC transport ([`DfmTransport`]).
-//! The default transport is [`Iceoryx2Transport`] (iceoryx2 shared memory).
+//! The default `iceoryx2` feature supplies `Iceoryx2Transport`.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -32,27 +32,32 @@ use std::{
 use tracing::{error, info};
 
 use crate::{
+    dfm_loop,
     enabling_condition_registry::EnablingConditionRegistry,
     fault_catalog_registry::FaultCatalogRegistry,
-    fault_lib_communicator::{
-        DEFAULT_DFM_CYCLE_TIME, DfmLoopExtensions, Iceoryx2Transport, run_dfm_loop,
-    },
     fault_record_processor::FaultRecordProcessor,
     operation_cycle::{OperationCycleProvider, OperationCycleTracker},
-    query_server::DfmQueryServer,
     sovd_fault_manager::SovdFaultManager,
     sovd_fault_storage::SovdFaultStateStorage,
     transport::DfmTransport,
 };
+#[cfg(feature = "iceoryx2")]
+use crate::{
+    fault_lib_communicator::{Iceoryx2Transport, poll_query},
+    query_server::DfmQueryServer,
+};
 
 /// Central DFM orchestrator, generic over storage `S` and transport `T`.
 ///
-/// By default (via [`new`](DiagnosticFaultManager::new) and
-/// [`with_cycle_provider`](DiagnosticFaultManager::with_cycle_provider)),
-/// the transport is [`Iceoryx2Transport`]. Use
+/// The `iceoryx2` feature provides the native `new` and `with_cycle_provider`
+/// constructors. Use
 /// [`with_transport`](DiagnosticFaultManager::with_transport) to inject
 /// a custom [`DfmTransport`] implementation.
-pub struct DiagnosticFaultManager<S: SovdFaultStateStorage, T: DfmTransport = Iceoryx2Transport> {
+pub struct DiagnosticFaultManager<
+    S: SovdFaultStateStorage,
+    #[cfg(feature = "iceoryx2")] T: DfmTransport = Iceoryx2Transport,
+    #[cfg(not(feature = "iceoryx2"))] T: DfmTransport,
+> {
     shutdown: Arc<AtomicBool>,
     fault_lib_receiver_thread: Option<JoinHandle<()>>,
     storage: Arc<S>,
@@ -62,6 +67,7 @@ pub struct DiagnosticFaultManager<S: SovdFaultStateStorage, T: DfmTransport = Ic
     _transport: core::marker::PhantomData<T>,
 }
 
+#[cfg(feature = "iceoryx2")]
 impl<S: SovdFaultStateStorage + 'static> DiagnosticFaultManager<S, Iceoryx2Transport> {
     /// Create a new `DiagnosticFaultManager` with default iceoryx2 transport.
     ///
@@ -115,13 +121,14 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
     /// transport (some transports, e.g. iceoryx2, must be created on the
     /// thread that will use them).
     ///
-    /// When `enable_query_server` is `true`, a [`DfmQueryServer`] is created
-    /// on a separate iceoryx2 node inside the worker thread and polled each
-    /// event-loop iteration.
+    /// When `enable_query_server` is `true`, the worker also starts the native
+    /// query server on a separate iceoryx2 node. Set it to `false` in builds
+    /// without iceoryx2. [`Self::query_api`] works in both configurations.
     ///
     /// # Panics
     ///
-    /// Panics if the receiver thread cannot be spawned.
+    /// Panics if the receiver thread cannot be spawned, or if `enable_query_server`
+    /// is `true` and the `iceoryx2` feature is disabled.
     #[allow(clippy::expect_used)]
     pub fn with_transport(
         storage: S,
@@ -130,6 +137,12 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
         enable_query_server: bool,
         transport_factory: impl FnOnce() -> T + Send + 'static,
     ) -> Self {
+        #[cfg(not(feature = "iceoryx2"))]
+        assert!(
+            !enable_query_server,
+            "enable_query_server requires the iceoryx2 feature"
+        );
+
         let shutdown = Arc::new(AtomicBool::new(false));
         let storage = Arc::new(storage);
         let registry = Arc::new(registry);
@@ -144,8 +157,9 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
             provider.map(|p| Arc::new(Mutex::new(p)));
         let worker_cycle_provider = cycle_provider.clone();
         let worker_cycle_tracker = Arc::clone(&cycle_tracker);
-        let worker_storage = Arc::clone(&storage);
-        let worker_registry = Arc::clone(&registry);
+        #[cfg(feature = "iceoryx2")]
+        let query_context = enable_query_server
+            .then(|| SovdFaultManager::new(Arc::clone(&storage), Arc::clone(&registry)));
 
         let worker_shutdown = Arc::clone(&shutdown);
         let handle: JoinHandle<()> = thread::Builder::new()
@@ -154,44 +168,23 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
                 let mut ec_registry = EnablingConditionRegistry::new();
                 let transport = transport_factory();
 
-                let query_server = if enable_query_server {
-                    match iceoryx2::node::NodeBuilder::new()
-                        .create::<common::ipc_service_type::ServiceType>()
-                    {
-                        Ok(query_node) => {
-                            let sovd = SovdFaultManager::new(worker_storage, worker_registry);
-                            match DfmQueryServer::new(&query_node, sovd) {
-                                Ok(server) => Some(server),
-                                Err(e) => {
-                                    error!(
-                                        "Failed to create DfmQueryServer, query/clear disabled: {e}"
-                                    );
-                                    None
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            error!("Failed to create query server node, query/clear disabled: {e}");
-                            None
-                        }
-                    }
-                } else {
-                    None
+                #[cfg(feature = "iceoryx2")]
+                let query_server = query_context.and_then(start_query_server);
+
+                let poll = || {
+                    #[cfg(feature = "iceoryx2")]
+                    poll_query(query_server.as_ref());
                 };
 
-                let extensions = DfmLoopExtensions {
-                    query_server: query_server.as_ref(),
-                };
-
-                run_dfm_loop(
+                dfm_loop::run(
                     &transport,
                     &worker_shutdown,
                     &mut { processor },
                     &mut ec_registry,
                     worker_cycle_provider.as_ref(),
                     &worker_cycle_tracker,
-                    DEFAULT_DFM_CYCLE_TIME,
-                    &extensions,
+                    dfm_loop::DEFAULT_DFM_CYCLE_TIME,
+                    poll,
                 );
             })
             .expect("Failed to spawn the fault_lib_receiver_thread");
@@ -228,13 +221,36 @@ impl<S: SovdFaultStateStorage + 'static, T: DfmTransport> DiagnosticFaultManager
         SovdFaultManager::new(Arc::clone(&self.storage), Arc::clone(&self.registry))
     }
 
-    /// Returns a [`DirectDfmQuery`] - in-process implementation of [`DfmQueryApi`].
+    /// Returns a [`DirectDfmQuery`](crate::DirectDfmQuery), the in-process
+    /// implementation of [`DfmQueryApi`](crate::DfmQueryApi).
     ///
     /// This is the preferred way to obtain a query API handle when the SOVD
     /// consumer runs in the same process as the DFM.
     #[must_use]
     pub fn query_api(&self) -> crate::query_api::DirectDfmQuery<S> {
         crate::query_api::DirectDfmQuery::new(Arc::clone(&self.storage), Arc::clone(&self.registry))
+    }
+}
+
+#[cfg(feature = "iceoryx2")]
+fn start_query_server<S: SovdFaultStateStorage>(
+    sovd: SovdFaultManager<S>,
+) -> Option<DfmQueryServer<S>> {
+    let node = match iceoryx2::node::NodeBuilder::new()
+        .create::<common::ipc_service_type::ServiceType>()
+    {
+        Ok(node) => node,
+        Err(e) => {
+            error!("Failed to create query server node, query/clear disabled: {e}");
+            return None;
+        }
+    };
+    match DfmQueryServer::new(&node, sovd) {
+        Ok(server) => Some(server),
+        Err(e) => {
+            error!("Failed to create DfmQueryServer, query/clear disabled: {e}");
+            None
+        }
     }
 }
 
@@ -264,12 +280,90 @@ impl<S: SovdFaultStateStorage, T: DfmTransport> Drop for DiagnosticFaultManager<
     }
 }
 
+#[cfg(test)]
+mod custom_transport_tests {
+    use core::time::Duration;
+    use std::sync::mpsc;
+
+    use common::{
+        enabling_condition::EnablingConditionNotification, sink_error::SinkError,
+        types::DiagnosticEvent,
+    };
+
+    use super::*;
+    use crate::{dfm_test_utils::InMemoryStorage, query_api::DfmQueryApi};
+
+    struct IdleTransport;
+
+    impl DfmTransport for IdleTransport {
+        fn receive_event(&self) -> Result<Option<DiagnosticEvent>, SinkError> {
+            Ok(None)
+        }
+
+        fn publish_hash_response(&self, _: bool) -> Result<(), SinkError> {
+            Ok(())
+        }
+
+        fn publish_ec_notification(
+            &self,
+            _: EnablingConditionNotification,
+        ) -> Result<(), SinkError> {
+            Ok(())
+        }
+
+        fn wait(&self, _: Duration) -> Result<bool, SinkError> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn custom_transport_is_created_on_worker_and_direct_query_is_available() {
+        let (worker_tx, worker_rx) = mpsc::channel();
+        let dfm = DiagnosticFaultManager::with_transport(
+            InMemoryStorage::new(),
+            FaultCatalogRegistry::new(vec![]),
+            None,
+            false,
+            move || {
+                worker_tx.send(thread::current().id()).unwrap();
+                IdleTransport
+            },
+        );
+        assert_ne!(
+            worker_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            thread::current().id()
+        );
+        assert!(dfm.query_api().get_all_faults("missing").is_err());
+        drop(dfm);
+    }
+
+    #[cfg(not(feature = "iceoryx2"))]
+    #[test]
+    fn requesting_native_query_without_feature_fails_before_worker_creation() {
+        let (called_tx, called_rx) = mpsc::channel();
+        let result = std::panic::catch_unwind(|| {
+            DiagnosticFaultManager::with_transport(
+                InMemoryStorage::new(),
+                FaultCatalogRegistry::new(vec![]),
+                None,
+                true,
+                move || {
+                    let _ = called_tx.send(());
+                    IdleTransport
+                },
+            )
+        });
+        assert!(result.is_err());
+        assert_eq!(called_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
 
-#[cfg(test)]
-#[cfg(not(miri))]
+#[cfg(all(test, not(miri), feature = "iceoryx2"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use serial_test::serial;

@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 
 use common::{enabling_condition::EnablingConditionStatus, sink_error::SinkError};
 
+#[cfg(feature = "iceoryx2")]
 use crate::fault_manager_sink::{FaultManagerSink, SinkInitError};
 use crate::{
     FaultSinkApi, LogHook,
@@ -50,6 +51,7 @@ pub enum InitError {
     CatalogVerification(#[from] SinkError),
 
     #[error("IPC sink initialization failed: {0}")]
+    #[cfg(feature = "iceoryx2")]
     SinkInit(#[from] SinkInitError),
 
     #[error("custom sink initialization failed: {0}")]
@@ -72,6 +74,7 @@ impl FaultApi {
     /// Returns `InitError::AlreadyInitialized` if called more than once.
     /// Returns `InitError::CatalogVerification` if catalog hash check fails.
     #[tracing::instrument(skip(catalog))]
+    #[cfg(feature = "iceoryx2")]
     pub fn try_new(catalog: FaultCatalog) -> Result<FaultApi, InitError> {
         Self::initialize(catalog, |catalog, notifications| {
             let verification = FaultManagerSink::catalog_verification(catalog)?;
@@ -189,6 +192,7 @@ impl FaultApi {
     /// Use [`try_new`](Self::try_new) for the fallible version.
     #[allow(clippy::expect_used)]
     #[must_use]
+    #[cfg(feature = "iceoryx2")]
     pub fn new(catalog: FaultCatalog) -> FaultApi {
         Self::try_new(catalog).expect("FaultApi initialization failed")
     }

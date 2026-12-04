@@ -17,7 +17,7 @@
 //! in-process channels, or any other messaging backend.
 //!
 //! The default production implementation is
-//! [`Iceoryx2Transport`](crate::fault_lib_communicator::Iceoryx2Transport),
+//! `Iceoryx2Transport` (with the default `iceoryx2` feature),
 //! which uses iceoryx2 zero-copy shared memory.
 
 use core::time::Duration;
@@ -31,7 +31,10 @@ use common::{
 ///
 /// The DFM run-loop calls these methods each iteration to receive events
 /// from reporter applications, publish hash-check responses, and broadcast
-/// enabling-condition notifications.
+/// enabling-condition notifications. Pair the transport with the application's
+/// `FaultSinkApi` so the same events, verdicts and notifications are exchanged.
+/// The transport is constructed on the worker thread by
+/// [`DiagnosticFaultManager::with_transport`](crate::diagnostic_fault_manager::DiagnosticFaultManager::with_transport).
 ///
 /// # Implementing a custom transport
 ///

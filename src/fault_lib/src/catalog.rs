@@ -32,7 +32,6 @@ mod tests {
         fault::*,
         types::{to_static_long_string, to_static_short_string},
     };
-    use iceoryx2_bb_container::vector::Vector;
 
     use super::*;
 
@@ -76,14 +75,6 @@ mod tests {
     /// - `Vec<FaultDescriptor>` - vector of test fault descriptors
     fn create_descriptors() -> Vec<FaultDescriptor> {
         use common::fault::*;
-
-        let mut d1_compliance = ComplianceVec::new();
-        let _ = d1_compliance.push(ComplianceTag::EmissionRelevant);
-        let _ = d1_compliance.push(ComplianceTag::SafetyCritical);
-
-        let mut d2_compliance = ComplianceVec::new();
-        let _ = d2_compliance.push(ComplianceTag::SecurityRelevant);
-        let _ = d2_compliance.push(ComplianceTag::SafetyCritical);
 
         vec![
             FaultDescriptor {

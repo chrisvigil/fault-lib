@@ -18,7 +18,9 @@
 //! 1. Build a [`FaultCatalog`](common::catalog::FaultCatalog) from JSON or
 //!    code.
 //! 2. Initialise the global [`FaultApi`] singleton with a transport sink and
-//!    an optional log hook. [`FaultApi::try_new_with_sink`] accepts an application sink.
+//!    an optional log hook. The default `iceoryx2` feature provides the native
+//!    constructor. [`FaultApi::try_new_with_sink`] accepts an application sink
+//!    and is available without default features.
 //! 3. Create one [`Reporter`](reporter::Reporter) per fault ID — each
 //!    reporter binds static descriptor data once.
 //! 4. At runtime, call `reporter.create_record()`, mutate the
@@ -45,7 +47,9 @@ pub mod enabling_condition;
 pub mod reporter;
 pub mod sink;
 
+#[cfg(feature = "iceoryx2")]
 mod fault_manager_sink;
+#[cfg(feature = "iceoryx2")]
 mod ipc_worker;
 
 pub use api::FaultApi;

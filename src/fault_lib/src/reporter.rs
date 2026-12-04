@@ -37,7 +37,7 @@ pub struct ReporterConfig {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReporterError {
-    /// The fault catalog has not been initialized via [`FaultApi::try_new`].
+    /// The fault catalog has not been initialized via [`FaultApi`].
     #[error("fault catalog not initialized")]
     CatalogNotInitialized,
     /// The given fault ID does not exist in the loaded catalog.
@@ -380,6 +380,7 @@ mod design_tests {
     }
 
     /// REQ-1: `FaultRecord` must be `ZeroCopySend` for IPC transport.
+    #[cfg(feature = "iceoryx2")]
     #[test]
     fn req1_fault_record_is_zero_copy_send() {
         fn assert_zero_copy<T: iceoryx2::prelude::ZeroCopySend>() {}

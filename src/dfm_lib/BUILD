@@ -10,6 +10,19 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
+NATIVE_FEATURES = select({
+    "//:with_iceoryx2": ["iceoryx2"],
+    "//conditions:default": [],
+})
+
+NATIVE_DEPS = select({
+    "//:with_iceoryx2": [
+        "@score_fault_lib_crates//:iceoryx2",
+        "@score_fault_lib_crates//:iceoryx2-bb-container",
+    ],
+    "//conditions:default": [],
+})
+
 filegroup(
     name = "dfm_lib_srcs",
     srcs = glob(["src/**/*.rs"]),
@@ -18,41 +31,43 @@ filegroup(
 rust_library(
     name = "dfm_lib",
     srcs = [":dfm_lib_srcs"],
+    crate_features = NATIVE_FEATURES,
     crate_name = "dfm_lib",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//src/common",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:rust_kvs",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:thiserror",
-    ],
+    ] + NATIVE_DEPS,
 )
 
 rust_test(
     name = "tests",
     srcs = [":dfm_lib_srcs"],
+    crate_features = NATIVE_FEATURES,
     edition = "2024",
     deps = [
         "//src/common",
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:mockall",
         "@score_fault_lib_crates//:rust_kvs",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:serial_test",
         "@score_fault_lib_crates//:thiserror",
-    ],
+    ] + NATIVE_DEPS,
 )
 
 rust_binary(
     name = "dfm",
     srcs = ["examples/dfm.rs"],
     edition = "2024",
+    target_compatible_with = select({
+        "//:with_iceoryx2": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     deps = [
         ":dfm_lib",
         "//src/common",

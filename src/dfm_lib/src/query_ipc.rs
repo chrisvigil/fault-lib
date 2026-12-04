@@ -40,7 +40,7 @@ const DEFAULT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
 ///
 /// Connects to the DFM's `dfm/query` request-response service and sends
 /// queries/clears via iceoryx2 shared memory. The DFM must have a
-/// [`DfmQueryServer`](crate::query_server::DfmQueryServer) running.
+/// `DfmQueryServer` running.
 pub struct Iceoryx2DfmQuery {
     client: Client<ServiceType, DfmQueryRequest, (), DfmQueryResponse, ()>,
     node: Node<ServiceType>,

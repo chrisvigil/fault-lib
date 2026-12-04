@@ -27,11 +27,15 @@
 //! DFM logic.
 
 use alloc::sync::Arc;
-use core::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+#[cfg(all(test, not(miri)))]
+use core::sync::atomic::Ordering;
+use core::{sync::atomic::AtomicBool, time::Duration};
 
+use crate::{
+    dfm_loop, enabling_condition_registry::EnablingConditionRegistry,
+    fault_record_processor::FaultRecordProcessor, query_server::DfmQueryServer,
+    sovd_fault_storage::SovdFaultStateStorage, transport::DfmTransport,
+};
 use common::{
     enabling_condition::EnablingConditionNotification,
     ipc_service_name::{
@@ -48,18 +52,12 @@ use iceoryx2::{
     port::{publisher::Publisher, subscriber::Subscriber},
     prelude::{Node, NodeName, ServiceName},
 };
-use tracing::info;
-
-use crate::{
-    enabling_condition_registry::EnablingConditionRegistry,
-    fault_record_processor::FaultRecordProcessor, query_server::DfmQueryServer,
-    sovd_fault_storage::SovdFaultStateStorage, transport::DfmTransport,
-};
 
 const DIAGNOSTIC_FAULT_MANAGER_LISTENER_NODE_NAME: &str = "fault_listener_node";
 
 /// Default DFM cycle time used by [`Iceoryx2Transport`].
-pub const DEFAULT_DFM_CYCLE_TIME: Duration = Duration::from_millis(10);
+#[cfg(all(test, not(miri)))]
+const DEFAULT_DFM_CYCLE_TIME: Duration = dfm_loop::DEFAULT_DFM_CYCLE_TIME;
 
 /// Errors that can occur during [`Iceoryx2Transport`] initialization.
 #[derive(Debug, thiserror::Error)]
@@ -292,14 +290,21 @@ pub struct DfmLoopExtensions<'a, S: SovdFaultStateStorage> {
     pub query_server: Option<&'a DfmQueryServer<S>>,
 }
 
+pub(crate) fn poll_query<S: SovdFaultStateStorage>(server: Option<&DfmQueryServer<S>>) {
+    if let Some(server) = server
+        && let Err(e) = server.poll()
+    {
+        tracing::error!("Query server poll error: {e:?}");
+    }
+}
+
 /// Run the DFM event loop using a generic [`DfmTransport`].
 ///
 /// This is the core DFM run-loop extracted from the former
 /// `FaultLibCommunicator::run_with_provider`. It is transport-agnostic:
 /// any implementation of [`DfmTransport`] can be used.
 ///
-/// The loop polls for events at `cycle_time` intervals (default:
-/// [`DEFAULT_DFM_CYCLE_TIME`]) and processes them through the
+/// The loop polls for events at `cycle_time` intervals and processes them through the
 /// `FaultRecordProcessor` and `EnablingConditionRegistry`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_dfm_loop<T: DfmTransport, S: SovdFaultStateStorage>(
@@ -314,100 +319,16 @@ pub fn run_dfm_loop<T: DfmTransport, S: SovdFaultStateStorage>(
     cycle_time: Duration,
     extensions: &DfmLoopExtensions<'_, S>,
 ) {
-    info!("DFM transport listening...");
-    while !shutdown.load(Ordering::Acquire) {
-        // Wait for one cycle. Returns false if the transport node died.
-        match transport.wait(cycle_time) {
-            Ok(true) => {}
-            Ok(false) => {
-                info!("Transport node died, exiting DFM loop");
-                break;
-            }
-            Err(e) => {
-                tracing::error!("Transport wait error: {e:?}");
-                break;
-            }
-        }
-
-        // Poll operation-cycle provider (if attached) and apply events.
-        if let Some(provider_arc) = cycle_provider {
-            // Mutex lock scope is intentionally narrow to avoid holding
-            // the lock while processing IPC messages.
-            let events = {
-                let mut provider = provider_arc
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                provider.poll()
-            };
-            if !events.is_empty() {
-                let mut tracker = cycle_tracker
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let incremented = tracker.apply_events(&events);
-                for name in &incremented {
-                    tracing::trace!("Operation cycle '{name}' incremented via provider");
-                }
-            }
-        }
-
-        // Drain all available messages
-        loop {
-            let event = match transport.receive_event() {
-                Ok(Some(e)) => e,
-                Ok(None) => break, // no more messages
-                Err(e) => {
-                    tracing::error!("IPC receive error: {e:?}");
-                    break;
-                }
-            };
-            match &event {
-                // NOTE: Enabling conditions are informational (monitor/callback pattern),
-                // not enforcement gates. Faults are processed regardless of condition
-                // status. If gating is needed, check ec_registry.is_condition_met()
-                // before process_record() and skip with a trace! log.
-                DiagnosticEvent::Fault((path, fault)) => {
-                    info!("Received new fault ID: {:?}", fault.id);
-                    processor.process_record(path, fault);
-                }
-                DiagnosticEvent::Hash((path, hash_sum)) => {
-                    let result = processor.check_hash_sum(path, hash_sum);
-                    info!("Received hash: {hash_sum:?}");
-                    transport.publish_hash_response(result).unwrap_or_else(|e| {
-                        tracing::error!("Failed to publish hash response: {e:?}");
-                    });
-                }
-                DiagnosticEvent::EnablingConditionRegister(entity) => {
-                    let entity_str = entity.to_string();
-                    info!("Received enabling condition registration: {entity_str}");
-                    ec_registry.register(&entity_str);
-                }
-                DiagnosticEvent::EnablingConditionStatusChange((id, status)) => {
-                    let id_str = id.to_string();
-                    info!("Received enabling condition status change: {id_str} -> {status:?}");
-                    if let Some(new_status) = ec_registry.update_status(&id_str, *status) {
-                        // Broadcast notification to all FaultLib subscribers
-                        let notification = EnablingConditionNotification {
-                            id: *id,
-                            status: new_status,
-                        };
-                        if let Err(e) = transport.publish_ec_notification(notification) {
-                            tracing::error!(
-                                "Failed to publish EC notification for '{id_str}': {e:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // Process query requests (SOVD query/clear from external apps)
-        if let Some(qs) = extensions.query_server
-            && let Err(e) = qs.poll()
-        {
-            tracing::error!("Query server poll error: {e:?}");
-        }
-    }
-    info!("DFM transport loop shutdown complete");
+    dfm_loop::run(
+        transport,
+        shutdown,
+        processor,
+        ec_registry,
+        cycle_provider,
+        cycle_tracker,
+        cycle_time,
+        || poll_query(extensions.query_server),
+    );
 }
 
 // ============================================================================
