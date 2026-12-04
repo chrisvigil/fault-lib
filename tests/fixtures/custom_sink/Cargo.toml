@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Contributors to Eclipse OpenSOVD (see CONTRIBUTORS)
+
+[package]
+name = "custom_sink_consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+native = ["common/iceoryx2", "fault_lib/iceoryx2", "dfm_lib/iceoryx2"]
+
+[dependencies]
+common = { path = "../../../src/common", default-features = false }
+dfm_lib = { path = "../../../src/dfm_lib", default-features = false }
+fault_lib = { path = "../../../src/fault_lib", default-features = false }
+
+[dev-dependencies]
+tempfile = "3.20"

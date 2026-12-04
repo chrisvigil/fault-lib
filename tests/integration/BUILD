@@ -15,12 +15,16 @@ filegroup(
     srcs = glob(["src/**/*.rs"]),
 )
 
-# E2E integration tests exercising the full fault-lib → DFM pipeline
-# without iceoryx2 IPC (in-process wiring only).
+# This suite includes native query tests. The standalone custom-sink fixture
+# is the end-to-end entry point when iceoryx2 is disabled.
 rust_test(
     name = "tests",
     srcs = [":integration_srcs"],
     edition = "2024",
+    target_compatible_with = select({
+        "//:with_iceoryx2": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     deps = [
         "//src/common",
         "//src/dfm_lib",
@@ -29,6 +33,23 @@ rust_test(
         "@score_fault_lib_crates//:tracing-subscriber",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:serial_test",
+        "@score_fault_lib_crates//:tempfile",
+    ],
+)
+
+rust_test(
+    name = "default_reporting",
+    srcs = ["tests/default_reporting.rs"],
+    edition = "2024",
+    tags = ["exclusive"],
+    target_compatible_with = select({
+        "//:with_iceoryx2": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        "//src/common",
+        "//src/dfm_lib",
+        "//src/fault_lib",
         "@score_fault_lib_crates//:tempfile",
     ],
 )
