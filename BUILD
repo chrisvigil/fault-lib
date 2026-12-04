@@ -18,6 +18,15 @@ load("//:project_config.bzl", "PROJECT_CONFIG")
 # Export Cargo.lock for license checking
 exports_files(["Cargo.lock"])
 
+filegroup(
+    name = "docs_config_test_inputs",
+    srcs = [
+        "docs/conf.py",
+        "docs/index.rst",
+    ],
+    visibility = ["//tests/docs:__pkg__"],
+)
+
 # Creates all documentation targets:
 # - `docs:incremental` for building docs incrementally at runtime
 # - `docs:live_preview` for live preview in the browser without an IDE

@@ -31,6 +31,7 @@ version = "0.1.0"
 
 
 extensions = [
+    "myst_parser",
     "sphinx_design",
     "sphinx_needs",
     "sphinxcontrib.plantuml",
@@ -42,6 +43,7 @@ extensions = [
 ]
 
 myst_enable_extensions = ["colon_fence"]
+myst_heading_anchors = 3
 
 exclude_patterns = [
     # The following entries are not required when building the documentation via 'bazel
@@ -63,3 +65,12 @@ templates_path = ["templates"]
 
 # Enable numref
 numfig = True
+
+
+def setup(app):
+    from pygments.lexers import RustLexer, TextLexer
+
+    # Rustdoc's ignore marker does not change the language of the example.
+    app.add_lexer("rust,ignore", RustLexer)
+    # Keep Mermaid fences as readable source; no diagram renderer is installed.
+    app.add_lexer("mermaid", TextLexer)

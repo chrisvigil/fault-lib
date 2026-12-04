@@ -168,9 +168,9 @@ Here's how a component ends up talking to the library:
 
 1. Build a `FaultCatalog` using `FaultCatalogBuilder`.  The builder accepts a `FaultCatalogConfig` struct, a JSON string, or a JSON file path.  Each `FaultDescriptor` is a plain struct literal with fields for ID, name, category, severity, compliance tags, and optional debounce/reset policies.
 2. Initialise the singleton `FaultApi` once via `FaultApi::new(catalog)` (or `try_new` for the fallible variant).  This creates the IPC sink to the DFM and stores the catalog in process-global state.  Optionally register a `LogHook` via `FaultApi::set_log_hook(hook)` before creating reporters.
-3. Create one `Reporter` per fault ID using `Reporter::new(&fault_id, config)` (via the `ReporterApi` trait).  Each reporter looks up its descriptor in the global catalog and binds the IPC sink — callers never handle the sink directly.
+3. Create one `Reporter` per fault ID using `Reporter::new(&fault_id, config)?` (via the `ReporterApi` trait). Each reporter looks up its descriptor in the global catalog and binds the sink.
 4. At runtime, create a `FaultRecord` from the bound reporter: `reporter.create_record(LifecycleStage::Failed)`.  The lifecycle stage is set at creation and the timestamp is captured automatically.
-5. Publish the record via the bound reporter: `reporter.publish("service/path", record)`.  This enqueues the record to the IPC sink and is non-blocking for the caller.
+5. Publish the record via the bound reporter: `reporter.publish("entity/path", record)`. The path is the DFM catalog lookup key. Unless reporter debounce suppresses the event, the call attempts a non-blocking enqueue. Success does not acknowledge DFM receipt or persistence.
 
 Each `FaultRecord` contains only runtime data (id, time, source, lifecycle_phase, lifecycle_stage, env_data). All static configuration (name, severity, compliance, debounce, reset, etc.) lives in the `FaultDescriptor` held by the `Reporter` and is not sent over IPC.
 
@@ -185,7 +185,7 @@ Additional reasons include: different failure domains (IPC vs logging), differen
 - **Symmetric IPC abstraction:** The reporter side uses `FaultSinkApi` to send events; the DFM side consumes them through `DfmTransport`. Both are traits with default iceoryx2 implementations (`FaultManagerSink` / `Iceoryx2Transport`) and in-memory test doubles, so integration tests can run without shared-memory infrastructure.
 - **Non-blocking publish path:** `Reporter::publish` enqueues the record to the `FaultSinkApi` and returns immediately; it does not block on DFM or transport.
 - **Declarative policies:** Debounce and aging (reset) logic ride on enums (`DebounceMode`, `ResetTrigger`) to handle typical cases. Debounce variants: `CountWithinWindow { min_count, window }`, `HoldTime { duration }`, `EdgeWithCooldown { cooldown }`, `CountThreshold { min_count }`. Reset triggers: `OperationCycles { kind, min_cycles, cycle_ref }`, `StableFor(duration)`, `ToolOnly`. `cycle_ref` links the aging policy to a concrete cycle counter identity (e.g. `"ignition.main"`, `"drive.standard"`) so the DFM can correlate counts from different domains. Clarification: Debouncing can occur in Fault Lib and/or DFM (if central aggregation needed) while aging (reset) is performed in DFM.
-- **Panic on missing descriptors:** If a caller asks for a fault that isn't in the catalog we `expect(...)` and crash. That flushes out drift early, so production flows should generate the catalog and component code together.
+- **Errors on missing descriptors:** `Reporter::new` returns `ReporterError::FaultIdNotFound` for an ID absent from the catalog. Callers decide how to handle the error.
 
 ## Open Topics
 
