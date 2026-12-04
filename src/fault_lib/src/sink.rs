@@ -42,11 +42,11 @@ impl LogHook for NoOpLogHook {
 
 /// Sink abstracts the transport to the Diagnostic Fault Manager.
 ///
-/// Non-blocking contract:
+/// `publish` and `send_event` are non-blocking:
 /// - MUST return quickly (enqueue only) without waiting on IPC/network/disk.
 /// - SHOULD avoid allocating excessively or performing locking that can contend with hot paths.
 /// - Backpressure and retry are internal; caller only gets enqueue success/failure.
-/// - Lifetime: installed once in `FaultApi::new` and lives for the duration of the process.
+/// - Lifetime: installed once by `FaultApi` and retained by API handles and reporters.
 ///
 /// Implementations can be S-CORE IPC.
 #[cfg_attr(test, automock)]
@@ -60,7 +60,10 @@ pub trait FaultSinkApi: Send + Sync + 'static {
     ///
     /// Returns [`SinkError`] if the record cannot be enqueued.
     fn publish(&self, path: &str, record: FaultRecord) -> Result<(), SinkError>;
-    /// Check that the fault catalog is agreed upon with the DFM.
+    /// Check that the candidate fault catalog is agreed upon with the DFM.
+    ///
+    /// Called during initialization before the catalog becomes globally
+    /// available. This startup check may wait for a bounded transport reply.
     ///
     /// # Errors
     ///

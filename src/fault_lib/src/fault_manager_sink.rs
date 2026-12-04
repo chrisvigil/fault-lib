@@ -10,7 +10,6 @@
  * https://www.apache.org/licenses/LICENSE-2.0
  */
 
-use alloc::sync::Weak;
 use core::time::Duration;
 use std::{
     sync::{mpsc, mpsc::TrySendError},
@@ -23,7 +22,7 @@ use common::{
     ipc_service_name::DIAGNOSTIC_FAULT_MANAGER_HASH_CHECK_RESPONSE_SERVICE_NAME,
     ipc_service_type::ServiceType,
     sink_error::SinkError,
-    types::{DiagnosticEvent, LONG_STRING_CAPACITY, Sha256Vec},
+    types::{DiagnosticEvent, LONG_STRING_CAPACITY, LongString, Sha256Vec},
 };
 use iceoryx2::{
     port::subscriber::Subscriber,
@@ -32,7 +31,7 @@ use iceoryx2::{
 use tracing::{debug, error, warn};
 
 use crate::{
-    FaultApi, enabling_condition::EnablingConditionManager, ipc_worker::IpcWorker,
+    catalog::FaultCatalog, enabling_condition::ConditionNotifications, ipc_worker::IpcWorker,
     sink::FaultSinkApi, utils::to_static_long_string,
 };
 
@@ -98,6 +97,7 @@ pub struct FaultManagerSink {
     sink_sender: mpsc::SyncSender<WorkerMsg>,
     sink_thread: Option<JoinHandle<()>>,
     hash_check_response_subscriber: Option<Subscriber<ServiceType, bool, ()>>,
+    catalog_verification: Option<(LongString, Sha256Vec)>,
 }
 
 impl FaultManagerSink {
@@ -106,21 +106,9 @@ impl FaultManagerSink {
     /// # Errors
     ///
     /// Returns `SinkInitError` if thread spawn or iceoryx2 IPC service creation fails.
-    #[allow(dead_code)]
-    pub(crate) fn new() -> Result<Self, SinkInitError> {
-        Self::with_ec_manager(Weak::<EnablingConditionManager>::new())
-    }
-
-    /// Create a new `FaultManagerSink` with a reference to the enabling condition manager.
-    ///
-    /// The EC manager is passed to the IPC worker so it can receive
-    /// enabling condition notifications from the DFM.
-    ///
-    /// # Errors
-    ///
-    /// Returns `SinkInitError` if thread spawn or iceoryx2 IPC service creation fails.
-    pub(crate) fn with_ec_manager(
-        ec_manager: Weak<EnablingConditionManager>,
+    pub(crate) fn new(
+        catalog_verification: (LongString, Sha256Vec),
+        notifications: ConditionNotifications,
     ) -> Result<Self, SinkInitError> {
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
 
@@ -129,7 +117,7 @@ impl FaultManagerSink {
 
         let handle = thread::Builder::new()
             .name("fault_client_worker".into())
-            .spawn(move || match IpcWorker::new(rx, ec_manager) {
+            .spawn(move || match IpcWorker::new(rx, notifications) {
                 Ok(mut ipc_worker) => {
                     let _ = init_tx.send(Ok(()));
                     ipc_worker.run();
@@ -174,39 +162,22 @@ impl FaultManagerSink {
             sink_sender: tx,
             sink_thread: Some(handle),
             hash_check_response_subscriber: Some(hash_check_response_subscriber),
+            catalog_verification: Some(catalog_verification),
         })
     }
 
-    /// Validate catalog hash against DFM without reading from global state.
-    ///
-    /// Used during initialization before the global `OnceLock` is committed,
-    /// so that a hash mismatch doesn't leave the system in a partial state.
-    pub(crate) fn check_catalog_hash(
-        &self,
-        catalog: &crate::catalog::FaultCatalog,
-    ) -> Result<bool, SinkError> {
+    pub(crate) fn catalog_verification(
+        catalog: &FaultCatalog,
+    ) -> Result<(LongString, Sha256Vec), SinkError> {
         let catalog_id = catalog.try_id().map_err(|e| {
             SinkError::Other(alloc::borrow::Cow::Owned(format!("catalog id error: {e}")))
         })?;
-        let hash_vec = common::types::Sha256Vec::try_from(catalog.config_hash()).map_err(|_| {
+        let hash_vec = Sha256Vec::try_from(catalog.config_hash()).map_err(|_| {
             SinkError::Other(alloc::borrow::Cow::Borrowed(
                 "catalog hash too long for IPC",
             ))
         })?;
-        let event = common::types::DiagnosticEvent::Hash((catalog_id, hash_vec));
-        match self.sink_sender.try_send(WorkerMsg::Event {
-            event: Box::new(event),
-        }) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => return Err(SinkError::QueueFull),
-            Err(TrySendError::Disconnected(_)) => {
-                return Err(FaultManagerError::SendError(
-                    "Cannot send hash check: channel disconnected".into(),
-                )
-                .into());
-            }
-        }
-        self.listen_hash_check_response()
+        Ok((catalog_id, hash_vec))
     }
 
     /// Listen for hash check response from DFM.
@@ -329,16 +300,10 @@ impl FaultSinkApi for FaultManagerSink {
     }
 
     fn check_fault_catalog(&self) -> Result<bool, SinkError> {
-        let catalog = FaultApi::get_fault_catalog();
-        let catalog_id = catalog.try_id().map_err(|e| {
-            SinkError::Other(alloc::borrow::Cow::Owned(format!("catalog id error: {e}")))
-        })?;
-        let hash_vec = Sha256Vec::try_from(catalog.config_hash()).map_err(|_| {
-            SinkError::Other(alloc::borrow::Cow::Borrowed(
-                "catalog hash too long for IPC",
-            ))
-        })?;
-        let event = DiagnosticEvent::Hash((catalog_id, hash_vec));
+        let verification = self.catalog_verification.clone().ok_or(SinkError::Other(
+            alloc::borrow::Cow::Borrowed("catalog hash not configured"),
+        ))?;
+        let event = DiagnosticEvent::Hash(verification);
         match self.sink_sender.try_send(WorkerMsg::Event {
             event: Box::new(event),
         }) {
@@ -417,6 +382,7 @@ mod tests {
             sink_sender: tx,
             sink_thread: None,
             hash_check_response_subscriber: None,
+            catalog_verification: None,
         };
         (client, rx)
     }
@@ -430,8 +396,23 @@ mod tests {
             sink_sender: tx,
             sink_thread: Some(handle),
             hash_check_response_subscriber: None,
+            catalog_verification: None,
         };
         (client, rx)
+    }
+
+    #[test]
+    fn enqueue_acceptance_does_not_wait_for_transport_delivery() {
+        let (client, rx) = new_for_publish_test();
+        let desc = stub_descriptor(
+            FaultId::Numeric(42),
+            ShortString::try_from("Test".as_bytes()).unwrap(),
+            None,
+            None,
+        );
+        // There is no worker or transport. Acceptance is solely local queueing.
+        assert!(client.publish("test/path", stub_record(desc)).is_ok());
+        assert!(matches!(rx.try_recv(), Ok(WorkerMsg::Event { .. })));
     }
 
     #[test]
@@ -528,6 +509,7 @@ mod tests {
             sink_sender: tx,
             sink_thread: None,
             hash_check_response_subscriber: None,
+            catalog_verification: None,
         };
 
         let fault_name = ShortString::from_bytes("Test".as_bytes()).unwrap();
@@ -596,6 +578,7 @@ mod tests {
             sink_sender: tx,
             sink_thread: None,
             hash_check_response_subscriber: None,
+            catalog_verification: None,
         };
         // Drop the receiver to disconnect the channel
         drop(rx);
@@ -617,6 +600,7 @@ mod tests {
             sink_sender: tx,
             sink_thread: None,
             hash_check_response_subscriber: None,
+            catalog_verification: None,
         };
         // Should not panic
         drop(client);
@@ -633,6 +617,7 @@ mod tests {
             sink_sender: tx,
             sink_thread: Some(handle),
             hash_check_response_subscriber: None,
+            catalog_verification: None,
         };
         // Should not panic even though channel is disconnected
         drop(client);
@@ -647,6 +632,7 @@ mod tests {
             sink_sender: tx,
             sink_thread: None,
             hash_check_response_subscriber: None,
+            catalog_verification: None,
         });
 
         // Spawn receiver that drains events

@@ -93,6 +93,19 @@ rust_binary(
     ],
 )
 
+[
+    rust_test(
+        name = test,
+        srcs = ["tests/" + test + ".rs"],
+        edition = "2024",
+        deps = [
+            ":fault_lib",
+            "//src/common",
+        ],
+    )
+    for test in ["sink_initialization", "sink_initialization_race"]
+]
+
 rust_binary(
     name = "catalog_and_reporter",
     srcs = ["examples/catalog_and_reporter.rs"],

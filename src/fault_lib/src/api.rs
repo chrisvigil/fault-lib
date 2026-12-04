@@ -15,14 +15,14 @@ use std::sync::OnceLock;
 
 use common::{enabling_condition::EnablingConditionStatus, sink_error::SinkError};
 
+use crate::fault_manager_sink::{FaultManagerSink, SinkInitError};
 use crate::{
     FaultSinkApi, LogHook,
     catalog::FaultCatalog,
     enabling_condition::{
-        EnablingCondition, EnablingConditionCallback, EnablingConditionError,
-        EnablingConditionManager, FaultMonitor,
+        ConditionNotifications, EnablingCondition, EnablingConditionCallback,
+        EnablingConditionError, EnablingConditionManager, FaultMonitor,
     },
-    fault_manager_sink::{FaultManagerSink, SinkInitError},
 };
 
 /// Consolidated global state — single `OnceLock` prevents partial initialization.
@@ -51,6 +51,9 @@ pub enum InitError {
 
     #[error("IPC sink initialization failed: {0}")]
     SinkInit(#[from] SinkInitError),
+
+    #[error("custom sink initialization failed: {0}")]
+    CustomSinkInit(SinkError),
 }
 
 /// `FaultApi` is the long-lived handle that wires a sink and logger together.
@@ -62,7 +65,7 @@ pub struct FaultApi {
 }
 
 impl FaultApi {
-    /// Initialize the `FaultApi` singleton.
+    /// Initialize the `FaultApi` singleton with the default iceoryx2 sink.
     ///
     /// # Errors
     ///
@@ -70,6 +73,68 @@ impl FaultApi {
     /// Returns `InitError::CatalogVerification` if catalog hash check fails.
     #[tracing::instrument(skip(catalog))]
     pub fn try_new(catalog: FaultCatalog) -> Result<FaultApi, InitError> {
+        Self::initialize(catalog, |catalog, notifications| {
+            let verification = FaultManagerSink::catalog_verification(catalog)?;
+            Ok(Arc::new(FaultManagerSink::new(
+                verification,
+                notifications,
+            )?))
+        })
+    }
+
+    /// Initialize the singleton with a caller-provided reporting sink.
+    ///
+    /// The factory sees the candidate catalog before it is globally available.
+    /// The sink can retain its identifier and digest for `check_fault_catalog`.
+    /// Keep the notification handle to deliver inbound condition updates.
+    /// The factory and catalog check run under the initialization lock and must
+    /// not call initialization recursively.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InitError::AlreadyInitialized`] without invoking the factory if
+    /// already initialized, [`InitError::CustomSinkInit`] on a factory error, or
+    /// [`InitError::CatalogVerification`] on a failed or rejected check. A failed
+    /// attempt does not install global state and may be retried.
+    ///
+    /// # Example
+    ///
+    /// The application's factory opens its backend using the candidate catalog and
+    /// retains `notifications` for its receive loop. The same setup works when
+    /// default features are disabled.
+    ///
+    /// ```no_run
+    /// use std::sync::Arc;
+    /// use common::{catalog::FaultCatalog, sink_error::SinkError};
+    /// use fault_lib::{ConditionNotifications, FaultApi, FaultSinkApi, api::InitError};
+    ///
+    /// fn start_reporting(
+    ///     catalog: FaultCatalog,
+    ///     connect: impl FnOnce(&FaultCatalog, ConditionNotifications)
+    ///         -> Result<Arc<dyn FaultSinkApi>, SinkError>,
+    /// ) -> Result<FaultApi, InitError> {
+    ///     FaultApi::try_new_with_sink(catalog, connect)
+    /// }
+    /// ```
+    pub fn try_new_with_sink(
+        catalog: FaultCatalog,
+        make_sink: impl FnOnce(
+            &FaultCatalog,
+            ConditionNotifications,
+        ) -> Result<Arc<dyn FaultSinkApi>, SinkError>,
+    ) -> Result<FaultApi, InitError> {
+        Self::initialize(catalog, |catalog, notifications| {
+            make_sink(catalog, notifications).map_err(InitError::CustomSinkInit)
+        })
+    }
+
+    fn initialize(
+        catalog: FaultCatalog,
+        make_sink: impl FnOnce(
+            &FaultCatalog,
+            ConditionNotifications,
+        ) -> Result<Arc<dyn FaultSinkApi>, InitError>,
+    ) -> Result<FaultApi, InitError> {
         let _guard = INIT_GUARD
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -81,23 +146,19 @@ impl FaultApi {
 
         let catalog = Arc::new(catalog);
 
-        // EC manager created first (without sink - circular dependency).
-        // The IpcWorker receives a valid Weak<EnablingConditionManager> so
-        // it can forward DFM notifications to local monitors.
         let ec_manager = Arc::new(EnablingConditionManager::new());
-
-        // Sink created with valid Weak to EC manager.
-        let concrete_sink = FaultManagerSink::with_ec_manager(Arc::downgrade(&ec_manager))?;
+        let sink = make_sink(
+            &catalog,
+            ConditionNotifications::new(Arc::downgrade(&ec_manager)),
+        )?;
 
         // Validate catalog hash BEFORE committing to global state.
         // On failure the caller can retry with different input.
-        if !concrete_sink.check_catalog_hash(&catalog)? {
+        if !sink.check_fault_catalog()? {
             return Err(InitError::CatalogVerification(SinkError::Other(
                 "catalog hash mismatch with DFM".into(),
             )));
         }
-
-        let sink: Arc<dyn FaultSinkApi> = Arc::new(concrete_sink);
 
         // Wire sink back to EC manager (resolves circular dependency).
         ec_manager.set_sink(Arc::downgrade(&sink));

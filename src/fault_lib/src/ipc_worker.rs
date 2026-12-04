@@ -9,7 +9,7 @@
  * terms of the Apache License Version 2.0 which is available at
  * https://www.apache.org/licenses/LICENSE-2.0
  */
-use alloc::{collections::VecDeque, sync::Weak};
+use alloc::collections::VecDeque;
 use core::time::Duration;
 use std::{sync::mpsc, time::Instant};
 
@@ -29,7 +29,7 @@ use iceoryx2::{
 use tracing::{debug, error, info, warn};
 
 use crate::{
-    enabling_condition::EnablingConditionManager,
+    enabling_condition::ConditionNotifications,
     fault_manager_sink::{SinkInitError, WorkerMsg, WorkerReceiver},
 };
 
@@ -211,16 +211,16 @@ pub struct IpcWorker {
     sink_receiver: WorkerReceiver,
     diagnostic_publisher: Option<Publisher<ServiceType, DiagnosticEvent, ()>>,
     ec_notification_subscriber: Option<Subscriber<ServiceType, EnablingConditionNotification, ()>>,
-    ec_manager: Weak<EnablingConditionManager>,
+    notifications: ConditionNotifications,
     state: IpcWorkerState,
 }
 
 impl IpcWorker {
     pub fn new(
         sink_receiver: WorkerReceiver,
-        ec_manager: Weak<EnablingConditionManager>,
+        notifications: ConditionNotifications,
     ) -> Result<Self, SinkInitError> {
-        Self::with_retry_config(sink_receiver, RetryConfig::default(), ec_manager)
+        Self::with_retry_config(sink_receiver, RetryConfig::default(), notifications)
     }
 
     /// Create an IPC worker with custom retry config.
@@ -229,13 +229,13 @@ impl IpcWorker {
     pub fn with_retry_config(
         sink_receiver: WorkerReceiver,
         retry_config: RetryConfig,
-        ec_manager: Weak<EnablingConditionManager>,
+        notifications: ConditionNotifications,
     ) -> Result<Self, SinkInitError> {
         Self::create(
             sink_receiver,
             retry_config,
             DIAGNOSTIC_FAULT_MANAGER_EVENT_SERVICE_NAME,
-            ec_manager,
+            notifications,
         )
     }
 
@@ -253,7 +253,7 @@ impl IpcWorker {
             sink_receiver,
             retry_config,
             service_name,
-            Weak::<EnablingConditionManager>::new(),
+            ConditionNotifications::new(alloc::sync::Weak::new()),
         )
     }
 
@@ -267,7 +267,7 @@ impl IpcWorker {
         sink_receiver: WorkerReceiver,
         retry_config: RetryConfig,
         service_name: &str,
-        ec_manager: Weak<EnablingConditionManager>,
+        notifications: ConditionNotifications,
     ) -> Result<Self, SinkInitError> {
         let node = NodeBuilder::new()
             .create::<ServiceType>()
@@ -307,7 +307,7 @@ impl IpcWorker {
             sink_receiver,
             diagnostic_publisher: Some(publisher),
             ec_notification_subscriber,
-            ec_manager,
+            notifications,
             state: IpcWorkerState::new(retry_config),
         })
     }
@@ -400,10 +400,6 @@ impl IpcWorker {
             return;
         };
 
-        let Some(manager) = self.ec_manager.upgrade() else {
-            return;
-        };
-
         // Drain all available notifications
         loop {
             match subscriber.receive() {
@@ -413,7 +409,7 @@ impl IpcWorker {
                         "Received EC notification: {} -> {:?}",
                         notification.id, notification.status
                     );
-                    manager.handle_remote_notification(&notification.id, notification.status);
+                    self.notifications.notify(notification.clone());
                 }
                 Ok(None) => break,
                 Err(e) => {

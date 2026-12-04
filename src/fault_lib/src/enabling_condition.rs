@@ -32,11 +32,32 @@ use core::{
 use std::{collections::HashMap, panic::catch_unwind, sync::RwLock};
 
 use common::{
-    enabling_condition::EnablingConditionStatus,
+    enabling_condition::{EnablingConditionNotification, EnablingConditionStatus},
     sink_error::SinkError,
     types::{DiagnosticEvent, ShortString},
 };
 use tracing::{debug, error, warn};
+
+/// Delivers enabling-condition notifications from a sink to its local monitors.
+///
+/// The handle does not keep the manager alive. A notification from an abandoned
+/// initialization attempt cannot update a later instance.
+#[derive(Clone)]
+pub struct ConditionNotifications(Weak<EnablingConditionManager>);
+
+impl ConditionNotifications {
+    pub(crate) fn new(manager: Weak<EnablingConditionManager>) -> Self {
+        Self(manager)
+    }
+
+    /// Update local condition state and dispatch a changed status to monitors
+    /// on the calling thread. This does not send an event back to the DFM.
+    pub fn notify(&self, notification: EnablingConditionNotification) {
+        if let Some(manager) = self.0.upgrade() {
+            manager.handle_remote_notification(&notification.id, notification.status);
+        }
+    }
+}
 
 // ============================================================================
 // Error types
@@ -431,6 +452,44 @@ mod tests {
     fn make_manager() -> Arc<EnablingConditionManager> {
         let sink: Arc<dyn crate::FaultSinkApi> = Arc::new(crate::test_utils::RecordingSink::new());
         Arc::new(EnablingConditionManager::with_sink(Arc::downgrade(&sink)))
+    }
+
+    #[test]
+    fn failed_remote_update_preserves_local_state_and_suppresses_duplicate() {
+        let manager = Arc::new(EnablingConditionManager::new());
+        let mut sink = crate::sink::MockFaultSinkApi::new();
+        // Registration failure is best-effort. Only the first status change sends.
+        sink.expect_send_event()
+            .times(2)
+            .returning(|_| Err(SinkError::QueueFull));
+        let sink: Arc<dyn crate::FaultSinkApi> = Arc::new(sink);
+        manager.set_sink(Arc::downgrade(&sink));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let _monitor = manager
+            .register_monitor(
+                vec!["engine.running".into()],
+                Arc::new(move |_: &str, _| {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                }),
+            )
+            .unwrap();
+        let condition = manager.register_condition("engine.running").unwrap();
+        assert_eq!(
+            condition.report_status(EnablingConditionStatus::Active),
+            Err(SinkError::QueueFull)
+        );
+        assert_eq!(
+            manager.get_status("engine.running"),
+            Some(EnablingConditionStatus::Active)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(
+            condition
+                .report_status(EnablingConditionStatus::Active)
+                .is_ok()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -18,7 +18,7 @@
 //! 1. Build a [`FaultCatalog`](common::catalog::FaultCatalog) from JSON or
 //!    code.
 //! 2. Initialise the global [`FaultApi`] singleton with a transport sink and
-//!    an optional log hook.
+//!    an optional log hook. [`FaultApi::try_new_with_sink`] accepts an application sink.
 //! 3. Create one [`Reporter`](reporter::Reporter) per fault ID — each
 //!    reporter binds static descriptor data once.
 //! 4. At runtime, call `reporter.create_record()`, mutate the
@@ -54,7 +54,8 @@ pub use api::FaultApi;
 // pub use api::{FaultApi, Reporter};
 // pub use catalog::FaultCatalog;
 pub use enabling_condition::{
-    EnablingCondition, EnablingConditionCallback, EnablingConditionError, FaultMonitor,
+    ConditionNotifications, EnablingCondition, EnablingConditionCallback, EnablingConditionError,
+    FaultMonitor,
 };
 pub use sink::{FaultSinkApi, LogHook, NoOpLogHook};
 
