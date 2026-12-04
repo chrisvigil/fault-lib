@@ -10,28 +10,27 @@
  * https://www.apache.org/licenses/LICENSE-2.0
  */
 
+#[cfg(feature = "iceoryx2")]
 use iceoryx2::prelude::ZeroCopySend;
-use iceoryx2_bb_container::vector::StaticVec;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     ResetPolicy,
     debounce::DebounceMode,
     ids::SourceId,
-    types::{LongString, MetadataVec, ShortString},
+    types::{DomainVec, LongString, MetadataVec, ShortString},
 };
 
 /// Fixed-capacity vector of compliance tags (max 8).
-pub type ComplianceVec = StaticVec<ComplianceTag, 8>;
+pub type ComplianceVec = DomainVec<ComplianceTag, 8>;
 
 /// Unique identifier for a fault.
 ///
 /// Three representations are supported to cover different use cases:
 /// numeric codes for DTC-like systems, human-readable text, and UUIDs
 /// for globally unique identification.
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ZeroCopySend,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum FaultId {
     /// Numeric identifier (e.g. DTC-like `0x7001`).
@@ -43,7 +42,8 @@ pub enum FaultId {
 }
 
 /// Canonical fault type buckets used for analytics and tooling.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum FaultType {
     /// Hardware fault (sensor, actuator, etc.).
@@ -63,7 +63,8 @@ pub enum FaultType {
 }
 
 /// Align severities to DLT-like levels, stable for logging & UI filters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum FaultSeverity {
     /// Finest-grained diagnostic output.
@@ -81,7 +82,8 @@ pub enum FaultSeverity {
 }
 
 /// Compliance/regulatory tags drive escalation, retention, and workflow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum ComplianceTag {
     /// Fault is relevant for emissions regulation (e.g. OBD-II).
@@ -95,7 +97,8 @@ pub enum ComplianceTag {
 }
 
 /// Lifecycle phase of the reporting component/system (for policy gating).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum LifecyclePhase {
     /// System initialising.
@@ -111,7 +114,8 @@ pub enum LifecyclePhase {
 }
 
 /// State of a fault’s lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ZeroCopySend)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum LifecycleStage {
     /// Test not executed yet for this reporting window.
@@ -217,7 +221,8 @@ pub struct FaultDescriptor {
 ///
 /// `std::time::SystemTime` has no stable memory layout, so this type
 /// is used for all timestamps that cross IPC boundaries.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash, ZeroCopySend)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub struct IpcTimestamp {
     /// Seconds elapsed since the Unix epoch.
@@ -256,7 +261,8 @@ pub enum IpcTimestampError {
 }
 
 /// Concrete record produced on each `report()` call, also logged.
-#[derive(Debug, Clone, PartialEq, ZeroCopySend)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub struct FaultRecord {
     /// Fault identifier linking this record to its descriptor.

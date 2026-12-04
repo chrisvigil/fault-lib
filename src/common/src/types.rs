@@ -10,34 +10,39 @@
  * https://www.apache.org/licenses/LICENSE-2.0
  */
 
+#[cfg(not(feature = "iceoryx2"))]
+pub(crate) use crate::bounded::{
+    BoundedString as DomainString, BoundedStringError as StringModificationError,
+    BoundedVec as DomainVec,
+};
+#[cfg(feature = "iceoryx2")]
 use iceoryx2::prelude::ZeroCopySend;
-use iceoryx2_bb_container::{
-    string::{StaticString, StringModificationError},
-    vector::StaticVec,
+#[cfg(feature = "iceoryx2")]
+pub(crate) use iceoryx2_bb_container::{
+    string::{StaticString as DomainString, StringModificationError},
+    vector::StaticVec as DomainVec,
 };
 
 use crate::{enabling_condition::EnablingConditionStatus, fault::FaultRecord};
 
 /// IPC-safe fixed-size string (64 bytes).
-pub type ShortString = StaticString<64>;
+pub type ShortString = DomainString<64>;
 /// Capacity of [`LongString`] — the const-generic bound passed to `StaticString`.
 pub const LONG_STRING_CAPACITY: usize = 128;
 /// IPC-safe fixed-size string (128 bytes).
-pub type LongString = StaticString<LONG_STRING_CAPACITY>;
+pub type LongString = DomainString<LONG_STRING_CAPACITY>;
 /// Fixed-capacity key-value metadata vector (max 8 entries).
-pub type MetadataVec = StaticVec<(ShortString, ShortString), 8>;
+pub type MetadataVec = DomainVec<(ShortString, ShortString), 8>;
 /// Fixed-capacity vector for SHA-256 hash bytes (32 bytes).
-pub type Sha256Vec = StaticVec<u8, 32>;
+pub type Sha256Vec = DomainVec<u8, 32>;
 
-/// IPC envelope that carries different diagnostic event types over a
-/// single iceoryx2 channel.
+/// Envelope for diagnostic events sent from the application to the DFM.
 ///
-/// Size disparity: `Fault` (~1KB) vs `EnablingConditionRegister` (~64B).
-/// Boxing the large variant is NOT possible because this type crosses IPC
-/// boundaries via iceoryx2 shared memory, which requires `#[repr(C)]` layout
-/// and `ZeroCopySend`. `Box<T>` is a heap pointer — not valid across processes.
+/// The default iceoryx2 backend sends this type directly over shared memory,
+/// which requires keeping every variant inline.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, ZeroCopySend)]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum DiagnosticEvent {
     /// Catalog hash for handshake verification.
@@ -60,7 +65,7 @@ pub enum DiagnosticEvent {
 pub fn to_static_short_string<T: AsRef<[u8]>>(
     input: T,
 ) -> Result<ShortString, StringModificationError> {
-    StaticString::try_from(input.as_ref())
+    ShortString::try_from(input.as_ref())
 }
 
 /// Convert a byte-like value into a [`LongString`] (128-byte static string).
@@ -71,5 +76,5 @@ pub fn to_static_short_string<T: AsRef<[u8]>>(
 pub fn to_static_long_string<T: AsRef<[u8]>>(
     input: T,
 ) -> Result<LongString, StringModificationError> {
-    StaticString::try_from(input.as_ref())
+    LongString::try_from(input.as_ref())
 }

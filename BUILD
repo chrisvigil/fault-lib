@@ -8,6 +8,7 @@
 # terms of the Apache License Version 2.0 which is available at
 # https://www.apache.org/licenses/LICENSE-2.0
 
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@score_cr_checker//:cr_checker.bzl", "copyright_checker")
 load("@score_dash_license_checker//:dash.bzl", "dash_license_checker")
 load("@score_docs_as_code//:docs.bzl", "docs")
@@ -17,6 +18,17 @@ load("//:project_config.bzl", "PROJECT_CONFIG")
 
 # Export Cargo.lock for license checking
 exports_files(["Cargo.lock"])
+
+bool_flag(
+    name = "iceoryx2",
+    build_setting_default = True,
+)
+
+config_setting(
+    name = "with_iceoryx2",
+    flag_values = {":iceoryx2": "true"},
+    visibility = ["//visibility:public"],
+)
 
 filegroup(
     name = "docs_config_test_inputs",

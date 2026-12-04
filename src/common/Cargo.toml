@@ -18,9 +18,14 @@ readme.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["iceoryx2"]
+iceoryx2 = ["dep:iceoryx2", "dep:iceoryx2-bb-container"]
+
 [dependencies]
-iceoryx2.workspace = true
-iceoryx2-bb-container.workspace = true
+arrayvec.workspace = true
+iceoryx2 = { workspace = true, optional = true }
+iceoryx2-bb-container = { workspace = true, optional = true }
 serde_json.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tracing.workspace = true

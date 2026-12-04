@@ -24,16 +24,21 @@
 //!   (`CountWithinWindow`, `HoldTime`, `EdgeWithCooldown`) in [`debounce`].
 //! - **Configuration** — reset/aging policies and per-report options
 //!   ([`config`]).
-//! - **IPC plumbing** — fixed-size string types, service names, and the
-//!   `DiagnosticEvent` envelope shared over iceoryx2.
+//! - **Transport data** — bounded strings, vectors, and the `DiagnosticEvent`
+//!   envelope used by reporter and DFM transports.
 //!
-//! All public `#[repr(C)]` types in this crate implement `ZeroCopySend` so
-//! they can be transferred through iceoryx2 shared-memory channels.
+//! The default `iceoryx2` feature keeps the native containers and shared-memory
+//! payloads. Disabling default features uses portable bounded values instead.
+//! Use the `common` conversion helpers in code shared between builds. Catalog
+//! JSON and its canonical digest are the same in both.
 
 #![warn(missing_docs)]
 
 extern crate alloc;
 
+/// Inline bounded values for builds without iceoryx2.
+#[cfg(not(feature = "iceoryx2"))]
+pub mod bounded;
 /// Fault catalog construction and management.
 pub mod catalog;
 /// Reset/aging policies and per-report runtime options.
@@ -47,10 +52,13 @@ pub mod fault;
 /// Source identification types for fleet-wide fault attribution.
 pub mod ids;
 /// Well-known iceoryx2 service name constants.
+#[cfg(feature = "iceoryx2")]
 pub mod ipc_service_name;
 /// IPC service type alias for iceoryx2.
+#[cfg(feature = "iceoryx2")]
 pub mod ipc_service_type;
 /// IPC wire types for DFM query/clear request-response protocol.
+#[cfg(feature = "iceoryx2")]
 pub mod query_protocol;
 /// Error types returned by fault sink implementations.
 pub mod sink_error;

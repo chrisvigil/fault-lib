@@ -10,6 +10,19 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
+NATIVE_FEATURES = select({
+    "//:with_iceoryx2": ["iceoryx2"],
+    "//conditions:default": [],
+})
+
+NATIVE_DEPS = select({
+    "//:with_iceoryx2": [
+        "@score_fault_lib_crates//:iceoryx2",
+        "@score_fault_lib_crates//:iceoryx2-bb-container",
+    ],
+    "//conditions:default": ["@score_fault_lib_crates//:arrayvec"],
+})
+
 filegroup(
     name = "common_srcs",
     srcs = glob(["src/**/*.rs"]),
@@ -18,32 +31,45 @@ filegroup(
 rust_library(
     name = "common",
     srcs = [":common_srcs"],
+    crate_features = NATIVE_FEATURES,
     crate_name = "common",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:sha2",
         "@score_fault_lib_crates//:thiserror",
-    ],
+    ] + NATIVE_DEPS,
 )
 
 rust_test(
     name = "tests",
     srcs = [":common_srcs"],
+    crate_features = NATIVE_FEATURES,
     edition = "2024",
     deps = [
-        "@score_fault_lib_crates//:iceoryx2",
-        "@score_fault_lib_crates//:iceoryx2-bb-container",
         "@score_fault_lib_crates//:tracing",
         "@score_fault_lib_crates//:mockall",
         "@score_fault_lib_crates//:serde",
         "@score_fault_lib_crates//:serde_json",
         "@score_fault_lib_crates//:sha2",
         "@score_fault_lib_crates//:thiserror",
-    ],
+    ] + NATIVE_DEPS,
+)
+
+rust_test(
+    name = "catalog_compatibility",
+    srcs = ["tests/catalog_compatibility.rs"],
+    compile_data = glob(["tests/data/*.json"]),
+    edition = "2024",
+    deps = [":common", "@score_fault_lib_crates//:serde_json"],
+)
+
+rust_test(
+    name = "portable_values",
+    srcs = ["tests/portable_values.rs"],
+    edition = "2024",
+    deps = [":common", "@score_fault_lib_crates//:serde_json"],
 )

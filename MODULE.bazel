@@ -89,6 +89,9 @@ crate.from_cargo(
 )
 use_repo(crate, "score_fault_lib_crates")
 
+bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "platforms", version = "1.0.0")
+
 #bazel_dep on module 'rules_boost' has no version -> override needed
 archive_override(
     module_name = "rules_boost",

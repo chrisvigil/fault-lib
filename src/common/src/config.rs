@@ -9,18 +9,19 @@
  * terms of the Apache License Version 2.0 which is available at
  * https://www.apache.org/licenses/LICENSE-2.0
  */
-use iceoryx2::prelude::*;
-use iceoryx2_bb_container::vector::StaticVec;
+#[cfg(feature = "iceoryx2")]
+use iceoryx2::prelude::ZeroCopySend;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     debounce::{DebouncePolicy, IpcDuration},
     fault::{ComplianceVec, FaultSeverity},
-    types::ShortString,
+    types::{MetadataVec, ShortString},
 };
 
 /// Reset rules define how and when a latched fault can be cleared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZeroCopySend)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub enum ResetTrigger {
     /// Clear on next ignition/power cycle count meeting threshold.
@@ -41,7 +42,8 @@ pub enum ResetTrigger {
 }
 
 /// Policy governing when a latched fault may be cleared.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZeroCopySend)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub struct ResetPolicy {
     /// Trigger condition that must be met for the fault to clear.
@@ -51,13 +53,14 @@ pub struct ResetPolicy {
 }
 
 /// Per-report options provided by the call site when a fault is emitted.
-#[derive(Debug, Default, Clone, ZeroCopySend)]
+#[derive(Debug, Default, Clone)]
+#[cfg_attr(feature = "iceoryx2", derive(ZeroCopySend))]
 #[repr(C)]
 pub struct ReportOptions {
     /// Override severity (else `descriptor.default_severity`).
     pub severity: Option<FaultSeverity>,
     /// Attach extra metadata key-values (free form).
-    pub metadata: StaticVec<(ShortString, ShortString), 8>,
+    pub metadata: MetadataVec,
     /// Override policies dynamically (rare, but useful for debug/A-B).
     pub debounce: Option<DebouncePolicy>,
     /// Override reset policy dynamically.

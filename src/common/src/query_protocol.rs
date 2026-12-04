@@ -12,8 +12,8 @@
 
 //! IPC wire types for DFM query/clear request-response protocol.
 //!
-//! These types are `#[repr(C)]` + [`ZeroCopySend`] for iceoryx2 shared-memory
-//! transport. [`IpcSovdFault`] is the IPC-safe equivalent of
+//! These types are `#[repr(C)]` + `ZeroCopySend` for iceoryx2 shared-memory
+//! transport. [`IpcSovdFault`](crate::query_protocol::IpcSovdFault) is the IPC-safe equivalent of
 //! `SovdFault` (in dfm_lib) with fixed-size fields.
 //!
 //! # Lossy conversion
